@@ -38,6 +38,56 @@ struct Season3D {
 	}
 };
 
+/** Local rendering choices. Never change the simulation clock or map climate. */
+struct Scenery3D {
+	enum class Season : uint8_t { Automatic, Spring, Summer, Autumn, Winter };
+	enum class Time : uint8_t { Automatic, Sunrise, Day, Sunset, Night };
+	enum class Weather : uint8_t { Automatic, Clear, Cloudy, Mist, Rain, Snow };
+
+	Season season = Season::Automatic;
+	Time time = Time::Automatic;
+	Weather weather = Weather::Automatic;
+
+	float Month(float calendar_month) const
+	{
+		switch (this->season) {
+			case Season::Spring: return 3.5f;
+			case Season::Summer: return 6.5f;
+			case Season::Autumn: return 9.5f;
+			case Season::Winter: return 0.f;
+			default: return calendar_month;
+		}
+	}
+
+	float Phase(float clock_phase) const
+	{
+		// Noon is zero. Sunrise and sunset have opposite sun directions.
+		switch (this->time) {
+			case Time::Sunrise: return 0.764f;
+			case Time::Day: return 0.1f;
+			case Time::Sunset: return 0.236f;
+			case Time::Night: return 0.5f;
+			default: return clock_phase;
+		}
+	}
+
+	struct Conditions {
+		float cloud, shower, mist, winter, wet;
+	};
+
+	Conditions Resolve(Conditions automatic) const
+	{
+		switch (this->weather) {
+			case Weather::Clear: return {0, 0, 0, automatic.winter, 0};
+			case Weather::Cloudy: return {1, 0, 0, automatic.winter, 0};
+			case Weather::Mist: return {0.4f, 0, 1, automatic.winter, 0};
+			case Weather::Rain: return {1, 1, 0, 0, 1};
+			case Weather::Snow: return {0.85f, 1, 0, 1, 0};
+			default: return automatic;
+		}
+	}
+};
+
 /** A point or direction. The unit is the width of a tile; x and y as on the map, z up. */
 struct Vec3 {
 	float x = 0, y = 0, z = 0;
@@ -155,8 +205,7 @@ struct Label3D {
 struct View3DState {
 	bool available = false;     ///< Whether the video driver can draw it.
 	bool depth_of_field = true;
-	bool weather = true;
-	bool daylight_only = false;
+	Scenery3D scenery;
 	bool highlight = false;     ///< Whether tracks are highlighted.
 	float fade = 0;             ///< How far the scenery is faded out for that.
 	Camera3D camera;

@@ -496,19 +496,23 @@ static std::string KeyName(uint key)
 /* Store only user choices, never transient camera or game state. */
 static void SavePreferences()
 {
-	std::array<uint8_t,16> values{};
+	std::array<uint8_t,21> values{};
 	std::copy(bindings.begin(), bindings.end(), values.begin());
 	values[10] = _view3d.camera.vertical_fov;
 	values[11] = movement_enabled;
 	values[12] = _view3d.depth_of_field;
-	values[13] = _view3d.weather;
-	values[14] = _view3d.daylight_only;
+	values[13] = _view3d.scenery.weather != Scenery3D::Weather::Clear;
+	values[14] = _view3d.scenery.time == Scenery3D::Time::Day;
 	values[15] = _view3d.highlight;
+	// Keep the first 16 bytes and Android font/detail offsets compatible with v1.
+	values[18] = static_cast<uint8_t>(_view3d.scenery.season);
+	values[19] = static_cast<uint8_t>(_view3d.scenery.time);
+	values[20] = static_cast<uint8_t>(_view3d.scenery.weather);
 #ifdef __ANDROID__
+	values[16] = font_percent;
+	values[17] = high_detail;
 	std::ofstream out(_personal_dir+"diorama-v1.dat",std::ios::binary);
 	out.write(reinterpret_cast<const char *>(values.data()),values.size());
-	out.put(char(font_percent));
-	out.put(char(high_detail));
 #else
 	auto data = CFDataCreate(nullptr, values.data(), values.size());
 	CFPreferencesSetAppValue(CFSTR("DioramaControlsV1"), data, kCFPreferencesCurrentApplication);
@@ -524,8 +528,10 @@ void LoadPreferences()
 	__system_property_get("ro.product.model",model);
 	high_detail=std::string_view(model).starts_with("SM-F956") || SDL_GetSystemRAM()>=9500;
 	std::ifstream in(_personal_dir+"diorama-v1.dat",std::ios::binary);
-	uint8_t v[18];
-	if (in.read(reinterpret_cast<char *>(v),sizeof(v))) {
+	uint8_t v[21]{};
+	in.read(reinterpret_cast<char *>(v),sizeof(v));
+	auto length = in.gcount();
+	if (length >= 18) {
 		if (v[16]>=75 && v[16]<=125) font_percent=v[16];
 		high_detail=v[17]!=0;
 #else
@@ -534,7 +540,8 @@ void LoadPreferences()
 	if (valid_size && saved_size >= 75 && saved_size <= 125) font_percent = int(saved_size);
 	auto data = CFPreferencesCopyAppValue(CFSTR("DioramaControlsV1"), kCFPreferencesCurrentApplication);
 	if (!data) return;
-	if (CFGetTypeID(data) == CFDataGetTypeID() && CFDataGetLength(static_cast<CFDataRef>(data)) == 16) {
+	auto length = CFGetTypeID(data) == CFDataGetTypeID() ? CFDataGetLength(static_cast<CFDataRef>(data)) : 0;
+	if (length >= 16) {
 		auto v = CFDataGetBytePtr(static_cast<CFDataRef>(data));
 #endif
 		bool valid = true;
@@ -545,8 +552,15 @@ void LoadPreferences()
 		_view3d.camera.vertical_fov = v[10] >= 20 && v[10] <= 75 ? v[10] : 0;
 		movement_enabled = v[11];
 		_view3d.depth_of_field = v[12];
-		_view3d.weather = v[13];
-		_view3d.daylight_only = v[14];
+		auto &scene = _view3d.scenery;
+		scene.weather = v[13] ? Scenery3D::Weather::Automatic : Scenery3D::Weather::Clear;
+		scene.time = v[14] ? Scenery3D::Time::Day : Scenery3D::Time::Automatic;
+		scene.season = Scenery3D::Season::Automatic;
+		if (length >= 21) {
+			if (v[18] <= static_cast<uint8_t>(Scenery3D::Season::Winter)) scene.season = static_cast<Scenery3D::Season>(v[18]);
+			if (v[19] <= static_cast<uint8_t>(Scenery3D::Time::Night)) scene.time = static_cast<Scenery3D::Time>(v[19]);
+			if (v[20] <= static_cast<uint8_t>(Scenery3D::Weather::Snow)) scene.weather = static_cast<Scenery3D::Weather>(v[20]);
+		}
 		_view3d.highlight = v[15];
 	}
 #ifndef __ANDROID__

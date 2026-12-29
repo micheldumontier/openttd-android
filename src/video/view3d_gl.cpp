@@ -1404,8 +1404,9 @@ static void FreeMap()
 static void UpdateDaylight()
 {
 	constexpr uint ticks_per_day = 180000 / MILLISECONDS_PER_TICK;
-	float phase = float(TimerGameTick::counter % ticks_per_day)/ticks_per_day;
-	if (_view3d.daylight_only) phase = 0.1f;
+	const auto &scenery = _view3d.scenery;
+	float clock_phase = float(TimerGameTick::counter % ticks_per_day)/ticks_per_day;
+	float phase = scenery.Phase(clock_phase);
 	float angle = phase*6.2831853f;
 	float elevation = std::cos(angle);
 	auto ramp = [](float x) {
@@ -1419,25 +1420,31 @@ static void UpdateDaylight()
 	 * dry slowly after the rain has stopped. No gameplay RNG is consumed. */
 	_r.seconds = float(TimerGameTick::counter % 8000000) * (MILLISECONDS_PER_TICK * 0.001f);
 	float front = float(TimerGameTick::counter % 4200) / 4200;
-	float visible = _view3d.weather ? 1-_view3d.fade : 0;
-	_r.cloud = visible*ramp((front-0.09f)/0.22f)*ramp((0.71f-front)/0.22f);
-	_r.shower = visible*ramp((front-0.25f)/0.10f)*ramp((0.55f-front)/0.09f);
-	_r.mist = visible*ramp(1-std::abs(phase-0.79f)/0.105f);
-	_r.winter = 0;
+	float visible = 1-_view3d.fade;
+	Scenery3D::Conditions automatic{};
+	automatic.cloud = ramp((front-0.09f)/0.22f)*ramp((0.71f-front)/0.22f);
+	automatic.shower = ramp((front-0.25f)/0.10f)*ramp((0.55f-front)/0.09f);
+	automatic.mist = ramp(1-std::abs(clock_phase-0.79f)/0.105f);
 	Season3D season;
 	auto climate = _settings_game.game_creation.landscape;
-	if (climate == LandscapeType::Temperate || climate == LandscapeType::Arctic) {
+	if (scenery.season != Scenery3D::Season::Automatic || climate == LandscapeType::Temperate || climate == LandscapeType::Arctic) {
 		auto year = TimerGameCalendar::year;
 		int days = TimerGameCalendar::date.base()-TimerGameCalendar::DateAtStartOfYear(year).base();
 		float elapsed = days+float(TimerGameCalendar::date_fract)/Ticks::DAY_TICKS;
-		float month = 12.f*elapsed/(TimerGameCalendar::IsLeapYear(year) ? 366.f : 365.f);
+		float month = scenery.Month(12.f*elapsed/(TimerGameCalendar::IsLeapYear(year) ? 366.f : 365.f));
 		season = Season3D::At(month);
 		float cold = std::min(month,12-month);
-		_r.winter = visible*ramp((2.3f-cold)/(climate == LandscapeType::Arctic ? 0.85f : 1.65f));
+		automatic.winter = ramp((2.3f-cold)/(climate == LandscapeType::Arctic ? 0.85f : 1.65f));
 	}
 	if (int(16*season.bare+0.5f) != int(16*_r.season.bare+0.5f)) _r.shadow_dirty = true;
 	_r.season = season;
-	_r.wet = visible*(1-_r.winter)*ramp((front-0.26f)/0.12f)*ramp((0.85f-front)/0.35f);
+	automatic.wet = (1-automatic.winter)*ramp((front-0.26f)/0.12f)*ramp((0.85f-front)/0.35f);
+	const auto conditions = scenery.Resolve(automatic);
+	_r.cloud = visible*conditions.cloud;
+	_r.shower = visible*conditions.shower;
+	_r.mist = visible*conditions.mist;
+	_r.winter = visible*conditions.winter;
+	_r.wet = visible*conditions.wet;
 	gold *= 1-0.82f*_r.cloud;
 
 	/* Restore contrast when highlighting routes through scenery. */

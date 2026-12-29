@@ -1610,11 +1610,29 @@ struct Sheet {
 			Button(196,337,425,_fullscreen?"Exit full screen":"Enter full screen",[]{ToggleFullScreen(!_fullscreen);},true,34);
 #endif
 		} else if (desk==Desk::Scene) {
-			heading("Scenery","Choose how the landscape and railway appear.");
-			toggle(108,"Depth of field",_view3d.depth_of_field);
-			toggle(169,"Weather",_view3d.weather);
-			toggle(230,"Keep daylight",_view3d.daylight_only);
-			toggle(291,"Highlight tracks",_view3d.highlight);
+			heading("Scenery","Automatic follows the game. Your choices only change the view.");
+			auto selector = [&]<typename T>(int y, const char *title, T &choice, std::initializer_list<const char *> names) {
+				Title(197,y,420,title,15);
+				int x = 196;
+				int i = 0;
+				for (const char *name : names) {
+					const auto value = static_cast<T>(i);
+					int width = i == 0 ? 93 : 328 / (int(names.size())-1) - 4;
+					Button(x,y+15,width,name,[&choice,value] {
+						choice = value;
+						SavePreferences();
+					},choice == value,34);
+					x += width + 4;
+					++i;
+				}
+			};
+			auto &scene = _view3d.scenery;
+			selector(91,"Season",scene.season,{"Automatic","Spring","Summer","Autumn","Winter"});
+			selector(159,"Time of day",scene.time,{"Automatic","Sunrise","Day","Sunset","Night"});
+			selector(227,"Weather",scene.weather,{"Automatic","Clear","Cloudy","Mist","Rain","Snow"});
+			Card(c,197,290,423,1,0xd7ddcf,0);
+			toggle(301,"Depth of field",_view3d.depth_of_field);
+			toggle(338,"Highlight tracks",_view3d.highlight);
 		} else {
 			heading("Your railway",StrMakeValid(GetString(STR_COMPANY_NAME,_local_company),{}));
 			Card(c,196,86,425,83,0xdde8db,12);

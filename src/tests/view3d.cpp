@@ -296,3 +296,49 @@ TEST_CASE("Diorama seasons - calendar landmarks and year rollover")
 		}
 	}
 }
+
+TEST_CASE("Diorama scenery - overrides leave the automatic clocks independent")
+{
+	Scenery3D scene;
+	Scenery3D::Conditions front{0.6f, 0.3f, 0.2f, 0.f, 0.4f};
+	CHECK(scene.Month(8.7f) == Approx(8.7f));
+	CHECK(scene.Phase(0.61f) == Approx(0.61f));
+	CHECK(scene.Resolve(front).wet == Approx(front.wet));
+
+	scene.season = Scenery3D::Season::Spring;
+	CHECK(Season3D::At(scene.Month(0)).blossom == Approx(1));
+	scene.season = Scenery3D::Season::Autumn;
+	CHECK(Season3D::At(scene.Month(0)).autumn == Approx(1));
+	scene.season = Scenery3D::Season::Summer;
+	scene.time = Scenery3D::Time::Sunrise;
+	auto sunrise = scene.Phase(0);
+	scene.time = Scenery3D::Time::Sunset;
+	CHECK(sunrise > 0.5f);
+	CHECK(sunrise + scene.Phase(0) == Approx(1));
+	scene.time = Scenery3D::Time::Night;
+	scene.weather = Scenery3D::Weather::Snow;
+	CHECK(scene.Phase(0) == Approx(0.5f));
+	CHECK(Season3D::At(scene.Month(0)).summer == Approx(1));
+	CHECK(scene.Resolve(front).winter == 1);
+	CHECK(scene.Resolve(front).shower == 1);
+	CHECK(scene.Resolve(front).wet == 0);
+
+	front.winter = 1;
+	scene.season = Scenery3D::Season::Winter;
+	scene.time = Scenery3D::Time::Day;
+	scene.weather = Scenery3D::Weather::Rain;
+	CHECK(scene.Phase(0.5f) == Approx(0.1f));
+	CHECK(Season3D::At(scene.Month(6)).bare == Approx(1));
+	CHECK(scene.Resolve(front).winter == 0);
+	CHECK(scene.Resolve(front).wet == 1);
+	scene.weather = Scenery3D::Weather::Clear;
+	CHECK(scene.Resolve(front).winter == 1);
+	CHECK(scene.Resolve(front).shower == 0);
+	scene.weather = Scenery3D::Weather::Cloudy;
+	CHECK(scene.Resolve(front).cloud == 1);
+	CHECK(scene.Resolve(front).shower == 0);
+	scene.weather = Scenery3D::Weather::Mist;
+	CHECK(scene.Resolve(front).mist == 1);
+	scene.weather = Scenery3D::Weather::Automatic;
+	CHECK(scene.Resolve(front).shower == Approx(front.shower));
+}
