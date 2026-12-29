@@ -50,6 +50,7 @@
 
 #include "dropdown_common_type.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 
@@ -575,6 +576,7 @@ static WindowDesc _company_finances_desc(
  */
 void ShowCompanyFinances(CompanyID company)
 {
+	if (company==_local_company && Diorama::Present(Diorama::Page::Finances)) return;
 	if (!Company::IsValidID(company)) return;
 	if (BringWindowToFrontById(WindowClass::Finances, company)) return;
 

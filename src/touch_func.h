@@ -63,6 +63,7 @@ public:
 	void StartAiming(float x, float y) override;
 	void BeginPan(float x, float y) override;
 	void Pan(float dx, float dy) override;
+	void TwoFingerPan(float dx, float dy) override;
 	void BeginListScroll(float x, float y) override;
 	void ListScroll(float dy) override;
 	void Zoom(bool in, float x, float y) override;
@@ -72,6 +73,9 @@ private:
 	float pan_rest_x = 0, pan_rest_y = 0; ///< Sub-pixel remainder of scrolling the map.
 	bool pan_3d = false; ///< Whether it is the map in 3D that is moved.
 	float pan_x = 0, pan_y = 0; ///< Where the finger is that moves the map in 3D.
+	bool panel_scroll=false, panel_drag=false;
+	double panel_grab=0;
+	float panel_x=0, panel_y=0;
 	Window *list_window = nullptr; ///< Window with the list being scrolled; may have been closed.
 	WidgetID list_scrollbar = INVALID_WIDGET; ///< Scrollbar of the list being scrolled.
 	float list_unit = 1; ///< Pixels per unit of the scrollbar.

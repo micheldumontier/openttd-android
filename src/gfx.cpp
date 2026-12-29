@@ -32,6 +32,7 @@
 
 #include "touch_func.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 DirectionKeys _dirkeys; ///< Pressed direction keys.
@@ -483,6 +484,15 @@ static void SetColourRemap(ExtendedTextColour colour, bool shadow = false)
 	 * would be invisible at best, but it actually makes it illegible. */
 	bool no_shade = colour.flags.Test(ExtendedTextColourFlag::NoShade) || colour.colour == TextColour::Black;
 	bool raw_colour = colour.flags.Test(ExtendedTextColourFlag::IsPaletteColour);
+
+	if (Diorama::specialist && !raw_colour && !shadow) {
+		switch (colour.colour) {
+			case TextColour::Black: case TextColour::DarkBlue: case TextColour::Brown: colour.colour=TextColour::White; break;
+			case TextColour::DarkGreen: colour.colour=TextColour::Green; break;
+			default: break;
+		}
+		no_shade=true;
+	}
 
 	if (_touch.dark && !raw_colour && colour.colour == TextColour::Black && !shadow) {
 		_string_colourremap[1] = GetNearestColourIndex(0xE8, 0xEC, 0xEF);

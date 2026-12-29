@@ -41,6 +41,7 @@
 
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 /*
@@ -1199,6 +1200,7 @@ static void DepotSellAllConfirmationCallback(Window *win, bool confirmed)
  */
 void ShowDepotWindow(TileIndex tile, VehicleType type)
 {
+	if (type==VehicleType::Train && Diorama::Present(Diorama::Page::Depot,tile.base())) return;
 	if (BringWindowToFrontById(WindowClass::VehicleDepot, tile) != nullptr) return;
 
 	switch (type) {

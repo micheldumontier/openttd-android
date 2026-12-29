@@ -42,10 +42,14 @@
 
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 static const uint MIN_NEWS_AMOUNT = 30; ///< preferred minimum amount of news messages.
 static const uint MAX_NEWS_AMOUNT = 1U << 10; ///< Do not exceed this number of news messages.
+
+static uint64_t news_revision = 0;
+uint64_t NewsRevision() { return news_revision; }
 
 static NewsContainer _news; ///< List of news, with newest items at the start.
 
@@ -722,6 +726,8 @@ static void ShowTicker(NewsIterator ni)
 /** Initialize the news-items data structures */
 void InitNewsItemStructs()
 {
+	++news_revision;
+	Diorama::ResetInspector();
 	_news.clear();
 	_forced_news = std::end(_news);
 	_current_news = std::end(_news);
@@ -783,7 +789,7 @@ static void MoveToNextTickerItem()
 				return;
 
 			case NewsDisplay::Summary: // Show ticker.
-				ShowTicker(_statusbar_news);
+				if (!Diorama::Notify(*_statusbar_news)) ShowTicker(_statusbar_news);
 				return;
 
 			case NewsDisplay::Full: // Show newspaper, skipped here.
@@ -823,7 +829,7 @@ static void MoveToNextNewsItem()
 				break;
 
 			case NewsDisplay::Full: // Sshow newspaper.
-				ShowNewspaper(&*_current_news);
+				if (!Diorama::Notify(*_current_news)) ShowNewspaper(&*_current_news);
 				return;
 		}
 	}
@@ -853,6 +859,7 @@ static std::list<NewsItem>::iterator DeleteNewsItem(std::list<NewsItem>::iterato
 	}
 
 	/* Delete the news from the news queue. */
+	++news_revision;
 	ni = _news.erase(ni);
 
 	if (update_current_news) {
@@ -918,6 +925,7 @@ void AddNewsItem(EncodedString &&headline, NewsType type, NewsStyle style, NewsF
 {
 	if (_game_mode == GameMode::Menu) return;
 
+	++news_revision;
 	/* Create new news item node */
 	_news.emplace_front(std::move(headline), type, style, flags, ref1, ref2, std::move(data), advice_type);
 
@@ -1099,6 +1107,7 @@ static void ChangeObject(NewsReference reference, T from, T to)
  */
 void ChangeVehicleNews(VehicleID from_index, VehicleID to_index)
 {
+	++news_revision;
 	for (auto &ni : _news) {
 		ChangeObject(ni.ref1, from_index, to_index);
 		ChangeObject(ni.ref2, from_index, to_index);
@@ -1126,7 +1135,7 @@ void NewsLoop()
  * Do a forced show of a specific message.
  * @param ni Iterator to the news message to show.
  */
-static void ShowNewsMessage(NewsIterator ni)
+void OpenNewsItem(NewsIterator ni)
 {
 	assert(!std::empty(_news));
 
@@ -1181,7 +1190,7 @@ void ShowLastNewsMessage()
 	bool wrap = false;
 	for (;;) {
 		if (_news_type_data[ni->type].GetDisplay() != NewsDisplay::Off) {
-			ShowNewsMessage(ni);
+			OpenNewsItem(ni);
 			break;
 		}
 
@@ -1283,7 +1292,7 @@ struct MessageHistoryWindow : Window {
 			auto ni = this->vscroll->GetScrolledItemFromWidget(_news, pt.y, this, widget, WidgetDimensions::scaled.framerect.top);
 			if (ni == std::end(_news)) return;
 
-			ShowNewsMessage(ni);
+			OpenNewsItem(ni);
 		}
 	}
 

@@ -13,6 +13,7 @@
 #include "core/math_func.hpp"
 #include "framerate_type.h"
 #include "mixer.h"
+#include "video/cocoa/diorama_audio.h"
 
 #include "safeguards.h"
 
@@ -154,6 +155,8 @@ void MxMixSamples(void *buffer, uint samples)
 	uint8_t effect_vol = (effect_vol_setting *
 	                    effect_vol_setting *
 	                    effect_vol_setting) / (127 * 127);
+
+	DioramaAudio::Mix(static_cast<int16_t *>(buffer), samples, _play_rate, effect_vol);
 
 	/* Mix each channel */
 	MixerChannelMask active = _active_channels.load(std::memory_order_acquire);

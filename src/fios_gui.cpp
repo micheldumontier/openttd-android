@@ -39,6 +39,7 @@
 
 #include "table/strings.h"
 
+#include "video/cocoa/diorama_fill.h"
 #include "safeguards.h"
 
 LoadCheckData _load_check_data;    ///< Data loaded from save during SL_LOAD_CHECK.
@@ -615,7 +616,7 @@ public:
 
 			case WID_SL_DRIVES_DIRECTORIES_LIST: {
 				const Rect br = r.Shrink(WidgetDimensions::scaled.bevel);
-				GfxFillRect(br, PC_BLACK);
+				Diorama::Fill(br,Diorama::Face::Field,PC_BLACK);
 
 				Rect tr = r.Shrink(WidgetDimensions::scaled.inset).WithHeight(this->resize.step_height);
 				auto [first, last] = this->vscroll->GetVisibleRangeIterators(this->display_list);
@@ -623,9 +624,9 @@ public:
 					const FiosItem *item = *it;
 
 					if (item == this->selected) {
-						GfxFillRect(br.WithY(tr), PC_DARK_BLUE);
+						Diorama::Fill(br.WithY(tr),Diorama::Face::Selected,PC_DARK_BLUE);
 					} else if (item == this->highlighted) {
-						GfxFillRect(br.WithY(tr), PC_VERY_DARK_BLUE);
+						Diorama::Fill(br.WithY(tr),Diorama::Face::Selected,PC_VERY_DARK_BLUE);
 					}
 					DrawString(tr.CentreToHeight(GetCharacterHeight(FontSize::Normal)), item->title.GetDecodedString(), _fios_colours[item->type.detailed]);
 					tr = tr.Translate(0, this->resize.step_height);
@@ -649,7 +650,7 @@ public:
 		tr.top += HEADER_HEIGHT;
 
 		/* Create the nice lighter rectangle at the details top */
-		GfxFillRect(r.WithHeight(HEADER_HEIGHT).Shrink(WidgetDimensions::scaled.bevel.left, WidgetDimensions::scaled.bevel.top, WidgetDimensions::scaled.bevel.right, 0), GetColourGradient(Colours::Grey, Shade::Lightest));
+		Diorama::Fill(r.WithHeight(HEADER_HEIGHT).Shrink(WidgetDimensions::scaled.bevel.left, WidgetDimensions::scaled.bevel.top, WidgetDimensions::scaled.bevel.right, 0),Diorama::Face::Header,GetColourGradient(Colours::Grey, Shade::Lightest));
 		DrawString(hr.left, hr.right, hr.top, STR_SAVELOAD_DETAIL_CAPTION, TextColour::FromString, AlignmentH::Centre);
 
 		if (this->selected == nullptr) return;
@@ -1104,6 +1105,7 @@ static WindowDesc _save_dialog_desc(
  */
 void ShowSaveLoadDialog(AbstractFileType abstract_filetype, SaveLoadOperation fop)
 {
+	if (abstract_filetype==AbstractFileType::Savegame && Diorama::Present(fop==SaveLoadOperation::Load?Diorama::Page::Load:Diorama::Page::Save)) return;
 	CloseWindowById(WindowClass::SaveLoad, 0);
 
 	if (fop == SaveLoadOperation::Save) {

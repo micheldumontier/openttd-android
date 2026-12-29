@@ -30,6 +30,7 @@
 
 #include "dropdown_common_type.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 /**
@@ -446,7 +447,8 @@ struct DropdownWindow : Window {
 				if (selected && _touch.ui) {
 					DrawTouchPanel(full.Shrink(TouchDp(3), TouchDp(1)), TouchDp(12), TouchTheme::ACCENT);
 				} else if (selected) {
-					GfxFillRect(full, PC_BLACK);
+					if (Diorama::specialist) Diorama::Surface(full,Diorama::Face::Selected);
+					else GfxFillRect(full, PC_BLACK);
 				}
 
 				item->Draw(full, full.Shrink(WidgetDimensions::scaled.dropdowntext, RectPadding::zero).Shrink(this->IsSheet() ? TouchDp(12) : 0, 0), selected, selected ? this->selected_click_result : -1, colour);

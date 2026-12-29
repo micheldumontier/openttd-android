@@ -1,5 +1,7 @@
 ## OpenTTD for Android
 
+See [Diorama for Android](DIORAMA.md) for installing this fork, graphics profiles, touch controls and save transfer.
+
 This is the regular desktop OpenTTD, packaged as an Android app. The full
 desktop interface is kept; input is designed around a mouse:
 

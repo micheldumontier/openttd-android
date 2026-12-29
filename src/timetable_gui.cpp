@@ -32,6 +32,7 @@
 #include "table/sprites.h"
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 /** Container for the arrival/departure dates of a vehicle */
@@ -863,6 +864,7 @@ static WindowDesc _timetable_desc(
  */
 void ShowTimetableWindow(const Vehicle *v)
 {
+	if (v->type==VehicleType::Train && Diorama::Present(Diorama::Page::Timetable,v->index.base())) return;
 	CloseWindowById(WindowClass::VehicleDetails, v->index, false);
 	CloseWindowById(WindowClass::VehicleOrders, v->index, false);
 	AllocateWindowDescFront<TimetableWindow>(_timetable_desc, v->index);

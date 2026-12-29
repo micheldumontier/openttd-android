@@ -33,6 +33,9 @@
 #include <regex>
 
 #include "widgets/intro_widget.h"
+#include "video/cocoa/diorama.h"
+#include "blitter/factory.hpp"
+#include "zoom_func.h"
 
 #include "table/strings.h"
 
@@ -87,6 +90,14 @@ struct IntroGameViewportCommand {
 
 
 struct SelectGameWindow : public Window {
+	bool welcome = false;
+#if (defined(WITH_COCOA) || defined(__ANDROID__)) && defined(WITH_OPENGL)
+	void OnPaint() override
+	{
+		if (!welcome) return Window::OnPaint();
+		Diorama::PaintWelcome(this->width,this->height);
+	}
+#endif
 	/** Vector of viewport commands parsed. */
 	std::vector<IntroGameViewportCommand> intro_viewport_commands{};
 	/** Index of currently active viewport command. */
@@ -165,7 +176,7 @@ struct SelectGameWindow : public Window {
 		}
 	}
 
-	SelectGameWindow(WindowDesc &desc) : Window(desc), mouse_idle_pos(_cursor.pos)
+	SelectGameWindow(WindowDesc &desc, bool modern = false) : Window(desc), welcome(modern), mouse_idle_pos(_cursor.pos)
 	{
 		this->CreateNestedTree();
 		this->FinishInitNested(0);
@@ -244,6 +255,7 @@ struct SelectGameWindow : public Window {
 
 	void OnInit() override
 	{
+		if (welcome) return;
 		bool missing_sprites = _missing_extra_graphics > 0 && !IsReleasedVersion();
 		this->GetWidget<NWidgetStacked>(WID_SGI_BASESET_SELECTION)->SetDisplayedPlane(missing_sprites ? 0 : SZSP_NONE);
 
@@ -266,6 +278,7 @@ struct SelectGameWindow : public Window {
 
 	void OnResize() override
 	{
+		if (welcome) return;
 		bool changed = false;
 
 		if (NWidgetResizeBase *wid = this->GetWidget<NWidgetResizeBase>(WID_SGI_BASESET); wid != nullptr && wid->current_x > 0) {
@@ -281,6 +294,9 @@ struct SelectGameWindow : public Window {
 
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override
 	{
+#if (defined(WITH_COCOA) || defined(__ANDROID__)) && defined(WITH_OPENGL)
+		if (welcome) widget = Diorama::WelcomeAction(pt.x,pt.y,this->width,this->height);
+#endif
 		switch (widget) {
 			case WID_SGI_GENERATE_GAME:
 				_is_network_server = false;
@@ -405,6 +421,17 @@ static WindowDesc _select_game_desc(
 
 void ShowSelectGameWindow()
 {
+#if (defined(WITH_COCOA) || defined(__ANDROID__)) && defined(WITH_OPENGL)
+	static constexpr std::initializer_list<NWidgetPart> welcome_widgets = {
+		NWidget(WWT_PANEL, Colours::Grey, 0), SetMinimalSize(428,310), EndContainer(),
+	};
+	static WindowDesc welcome_desc(WindowPosition::Center, {}, 0, 0, WindowClass::SelectGame, WindowClass::None, WindowDefaultFlag::NoClose, welcome_widgets);
+	if (BlitterFactory::GetCurrentBlitter()->GetScreenDepth() == 32 && ScaleGUITrad(428) <= _screen.width &&
+			ScaleGUITrad(310) <= _screen.height && !_missing_extra_graphics && _current_language->missing < _settings_client.gui.missing_strings_threshold) {
+		new SelectGameWindow(welcome_desc,true);
+		return;
+	}
+#endif
 	new SelectGameWindow(_select_game_desc);
 }
 
@@ -418,6 +445,7 @@ static void AskExitGameCallback(Window *, bool confirmed)
 
 void AskExitGame()
 {
+	if (Diorama::PresentExit(true, AskExitGameCallback)) return;
 	ShowQuery(
 		GetEncodedString(STR_QUIT_CAPTION),
 		GetEncodedString(STR_QUIT_ARE_YOU_SURE_YOU_WANT_TO_EXIT_OPENTTD),
@@ -438,6 +466,7 @@ static void AskExitToGameMenuCallback(Window *, bool confirmed)
 
 void AskExitToGameMenu()
 {
+	if (Diorama::PresentExit(false, AskExitToGameMenuCallback)) return;
 	ShowQuery(
 		GetEncodedString(STR_ABANDON_GAME_CAPTION),
 		GetEncodedString((_game_mode != GameMode::Editor) ? STR_ABANDON_GAME_QUERY : STR_ABANDON_SCENARIO_QUERY),

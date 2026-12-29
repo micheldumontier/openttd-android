@@ -30,6 +30,7 @@
 #include "touch_draw.h"
 #include "touch_func.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 WidgetDimensions WidgetDimensions::scaled = {};
@@ -320,6 +321,15 @@ WidgetID GetWidgetFromPos(const Window *w, int x, int y)
  */
 void DrawFrameRect(int left, int top, int right, int bottom, Colours colour, FrameFlags flags)
 {
+	if (Diorama::specialist && !flags.Test(FrameFlag::Transparent)) {
+		if (!flags.Test(FrameFlag::BorderOnly)) {
+			bool down=flags.Test(FrameFlag::Lowered);
+			Diorama::Surface({left,top,right,bottom},flags.Test(FrameFlag::Panel) ?
+				(down?Diorama::Face::Field:Diorama::Face::Panel) : flags.Test(FrameFlag::Darkened) ?
+				Diorama::Face::Field : down?Diorama::Face::Pressed:Diorama::Face::Button);
+		}
+		return;
+	}
 	if (_touch.dark && !flags.Test(FrameFlag::Transparent)) {
 		Rect r{left, top, right, bottom};
 		if (flags.Test(FrameFlag::BorderOnly)) return;
@@ -400,6 +410,10 @@ void DrawSpriteIgnorePadding(SpriteID img, PaletteID pal, const Rect &r, Alignme
 static inline void DrawImageButtons(const Rect &r, WidgetType type, Colours colour, bool clicked, SpriteID img, Alignment align)
 {
 	assert(img != 0);
+	if (Diorama::specialist) {
+		const char *arrow=img==SPR_ARROW_LEFT?"‹":img==SPR_ARROW_RIGHT?"›":img==SPR_ARROW_UP?"▴":img==SPR_ARROW_DOWN?"▾":nullptr;
+		if (arrow) { Diorama::ControlFace(r,arrow,clicked); return; }
+	}
 	DrawFrameRect(r, colour, clicked ? FrameFlag::Lowered : FrameFlags{});
 
 	if ((type & WWT_MASK) == WWT_IMGBTN_2 && clicked) img++; // Show different image when clicked for #WWT_IMGBTN_2.
@@ -498,6 +512,7 @@ static inline void DrawInset(const Rect &r, Colours colour, TextColour text_colo
  */
 static inline void DrawMatrix(const Rect &r, Colours colour, bool clicked, uint32_t num_columns, uint32_t num_rows, uint resize_x, uint resize_y)
 {
+	if (Diorama::specialist) { Diorama::Surface(r,Diorama::Face::Field); return; }
 	if (_touch.dark) {
 		DrawTouchPanel(r, 0, TouchTheme::FIELD);
 		if (num_columns == 0) num_columns = r.Width() / resize_x;
@@ -581,8 +596,9 @@ static inline void DrawVerticalScrollbar(const Rect &r, Colours colour, bool up_
 
 	/* draw "shaded" background */
 	Rect bg = r.Shrink(0, height);
-	if (_touch.dark) {
-		DrawTouchPanel(bg, 0, TouchTheme::FIELD);
+	if (_touch.dark || Diorama::specialist) {
+		if (Diorama::specialist) Diorama::Surface(bg,Diorama::Face::Field);
+		else DrawTouchPanel(bg, 0, TouchTheme::FIELD);
 		auto [top, bottom] = HandleScrollbarHittest(scrollbar, r.top, r.bottom, false);
 		DrawTouchPanel(Rect{r.left, top, r.right, bottom}.Shrink(r.Width() / 4, 0), r.Width() / 4, bar_dragged ? TouchTheme::ACCENT : TouchTheme::GREY);
 		return;
@@ -627,8 +643,9 @@ static inline void DrawHorizontalScrollbar(const Rect &r, Colours colour, bool l
 
 	/* draw "shaded" background */
 	Rect bg = r.Shrink(width, 0);
-	if (_touch.dark) {
-		DrawTouchPanel(bg, 0, TouchTheme::FIELD);
+	if (_touch.dark || Diorama::specialist) {
+		if (Diorama::specialist) Diorama::Surface(bg,Diorama::Face::Field);
+		else DrawTouchPanel(bg, 0, TouchTheme::FIELD);
 		auto [left, right] = HandleScrollbarHittest(scrollbar, r.left, r.right, true);
 		DrawTouchPanel(Rect{left, r.top, right, r.bottom}.Shrink(0, r.Height() / 4), r.Height() / 4, bar_dragged ? TouchTheme::ACCENT : TouchTheme::GREY);
 		return;
@@ -678,7 +695,7 @@ static inline void DrawFrame(const Rect &r, Colours colour, TextColour text_colo
 	Rect outer  = inner.Expand(WidgetDimensions::scaled.bevel);
 	Rect inside = inner.Shrink(WidgetDimensions::scaled.bevel);
 
-	if (_touch.dark) {
+	if (_touch.dark || Diorama::specialist) {
 		/* The title is enough to show what belongs together. */
 		if (str.empty()) DrawTouchPanel(inner.WithY(inner.top, inner.top), 0, TouchTheme::LINE);
 		return;
@@ -843,6 +860,11 @@ static inline void DrawButtonDropdown(const Rect &r, Colours colour, bool clicke
 	bool rtl = _current_text_dir == TD_RTL;
 
 	Rect text = r.Indent(NWidgetLeaf::dropdown_dimension.width, !rtl);
+	if (Diorama::specialist) {
+		Diorama::ControlFace(text,str,clicked_button);
+		Diorama::ControlFace(r.WithWidth(NWidgetLeaf::dropdown_dimension.width,!rtl),"▾",clicked_dropdown);
+		return;
+	}
 	DrawFrameRect(text, colour, clicked_button ? FrameFlag::Lowered : FrameFlags{});
 	if (!str.empty()) {
 		text = text.CentreToHeight(GetCharacterHeight(FontSize::Normal)).Shrink(WidgetDimensions::scaled.dropdowntext, RectPadding::zero);
@@ -2520,7 +2542,9 @@ void NWidgetBackground::Draw(const Window *w)
 	if (this->child != nullptr) this->child->Draw(w);
 
 	if (this->IsDisabled()) {
-		if (_touch.dark) {
+		if (Diorama::specialist) {
+			Diorama::Surface(r,Diorama::Face::Disabled);
+		} else if (_touch.dark) {
 			DrawTouchShade(r, TouchTheme::WINDOW, 0.65f);
 		} else {
 			GfxFillRect(r.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(this->colour, Shade::Darker), FillRectMode::Checker);
@@ -2798,7 +2822,9 @@ void NWidgetScrollbar::Draw(const Window *w)
 	}
 
 	if (this->IsDisabled()) {
-		if (_touch.dark) {
+		if (Diorama::specialist) {
+			Diorama::Surface(r,Diorama::Face::Disabled);
+		} else if (_touch.dark) {
 			DrawTouchShade(r, TouchTheme::WINDOW, 0.65f);
 		} else {
 			GfxFillRect(r.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(this->colour, Shade::Darker), FillRectMode::Checker);
@@ -3223,6 +3249,10 @@ void NWidgetLeaf::Draw(const Window *w)
 		case WWT_TEXTBTN:
 		case WWT_PUSHTXTBTN:
 		case WWT_TEXTBTN_2:
+			if (Diorama::specialist) {
+				Diorama::ControlFace(r,GetStringForWidget(w,this,(type & WWT_MASK)==WWT_TEXTBTN_2 && clicked),clicked);
+				break;
+			}
 			DrawFrameRect(r, this->colour, clicked ? FrameFlag::Lowered : FrameFlags{});
 			DrawLabel(r, this->text_colour, GetStringForWidget(w, this, (type & WWT_MASK) == WWT_TEXTBTN_2 && clicked), this->align, this->text_size);
 			break;
@@ -3242,7 +3272,8 @@ void NWidgetLeaf::Draw(const Window *w)
 				case ArrowWidgetType::Right:    sprite = SPR_ARROW_RIGHT; break;
 				default: NOT_REACHED();
 			}
-			DrawImageButtons(r, WWT_PUSHIMGBTN, this->colour, clicked, sprite, this->align);
+			if (Diorama::specialist) Diorama::ControlFace(r,sprite==SPR_ARROW_LEFT?"‹":"›",clicked);
+			else DrawImageButtons(r, WWT_PUSHIMGBTN, this->colour, clicked, sprite, this->align);
 			break;
 		}
 
@@ -3265,11 +3296,13 @@ void NWidgetLeaf::Draw(const Window *w)
 		}
 
 		case WWT_CAPTION:
+			if (Diorama::specialist) { Diorama::ControlFace(r,GetStringForWidget(w,this),true,true); break; }
 			DrawCaption(r, this->colour, w->owner, this->text_colour, GetStringForWidget(w, this), this->align, this->text_size);
 			break;
 
 		case WWT_SHADEBOX:
-			DrawShadeBox(r, this->colour, w->IsShaded());
+			if (Diorama::specialist) Diorama::ControlFace(r,w->IsShaded()?"＋":"−",true,true);
+			else DrawShadeBox(r, this->colour, w->IsShaded());
 			break;
 
 		case WWT_DEBUGBOX:
@@ -3277,11 +3310,13 @@ void NWidgetLeaf::Draw(const Window *w)
 			break;
 
 		case WWT_STICKYBOX:
-			DrawStickyBox(r, this->colour, w->flags.Test(WindowFlag::Sticky));
+			if (Diorama::specialist) Diorama::ControlFace(r,w->flags.Test(WindowFlag::Sticky)?"●":"○",true,true);
+			else DrawStickyBox(r, this->colour, w->flags.Test(WindowFlag::Sticky));
 			break;
 
 		case WWT_DEFSIZEBOX:
-			DrawDefSizeBox(r, this->colour, clicked);
+			if (Diorama::specialist) Diorama::ControlFace(r,"□",true,true);
+			else DrawDefSizeBox(r, this->colour, clicked);
 			break;
 
 		case WWT_RESIZEBOX:
@@ -3289,7 +3324,8 @@ void NWidgetLeaf::Draw(const Window *w)
 			break;
 
 		case WWT_CLOSEBOX:
-			DrawCloseBox(r, this->colour);
+			if (Diorama::specialist) Diorama::ControlFace(r,"×",true,true);
+			else DrawCloseBox(r, this->colour);
 			break;
 
 		case WWT_DROPDOWN:
@@ -3308,7 +3344,9 @@ void NWidgetLeaf::Draw(const Window *w)
 
 	if (this->IsDisabled() && this->type != WWT_BOOLBTN) {
 		/* WWT_BOOLBTN is excluded as it draws its own disabled state. */
-		if (_touch.dark) {
+		if (Diorama::specialist) {
+			Diorama::Surface(r,Diorama::Face::Disabled);
+		} else if (_touch.dark) {
 			DrawTouchShade(r, TouchTheme::WINDOW, 0.65f);
 		} else {
 			GfxFillRect(r.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(this->colour, Shade::Darker), FillRectMode::Checker);

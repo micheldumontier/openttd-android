@@ -471,7 +471,11 @@ struct MainWindow : Window
 	{
 		if (this->viewport != nullptr) {
 			NWidgetViewport *nvp = this->GetWidget<NWidgetViewport>(WID_M_VIEWPORT);
+			/* A scheduled resize can finish after the backing store was painted
+			 * with the previous viewport clip. Repaint once at the final size. */
+			bool resized = this->viewport->width != int(nvp->current_x) || this->viewport->height != int(nvp->current_y);
 			nvp->UpdateViewportCoordinates(this);
+			if (resized && IsView3D(*this->viewport)) this->SetDirty();
 			this->refresh_timeout.Reset();
 		}
 	}

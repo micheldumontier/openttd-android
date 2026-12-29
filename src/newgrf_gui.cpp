@@ -40,6 +40,7 @@
 #include "table/sprites.h"
 #include "table/strings.h"
 
+#include "video/cocoa/diorama_fill.h"
 #include "safeguards.h"
 
 /**
@@ -838,7 +839,8 @@ struct NewGRFWindow : public Window, NewGRFScanCallback {
 		switch (widget) {
 			case WID_NS_FILE_LIST: {
 				const Rect br = r.Shrink(WidgetDimensions::scaled.bevel);
-				GfxFillRect(br, PC_BLACK);
+				Diorama::Fill(br,Diorama::Face::Field,PC_BLACK);
+				if (Diorama::specialist && this->actives.empty()) Diorama::EmptyList(br,"No active NewGRFs");
 
 				Rect tr = r.Shrink(WidgetDimensions::scaled.framerect);
 				uint step_height = this->GetWidget<NWidgetBase>(WID_NS_FILE_LIST)->resize_y;
@@ -887,7 +889,8 @@ struct NewGRFWindow : public Window, NewGRFScanCallback {
 
 			case WID_NS_AVAIL_LIST: {
 				const Rect br = r.Shrink(WidgetDimensions::scaled.bevel);
-				GfxFillRect(br, this->active_over == -2 ? PC_DARK_GREY : PC_BLACK);
+				Diorama::Fill(br,this->active_over == -2 ? Diorama::Face::Selected : Diorama::Face::Field,this->active_over == -2 ? PC_DARK_GREY : PC_BLACK);
+				if (Diorama::specialist && this->avails.empty()) Diorama::EmptyList(br,"No matching files. Check the filter or open Online Content.");
 
 				Rect tr = r.Shrink(WidgetDimensions::scaled.framerect);
 				uint step_height = this->GetWidget<NWidgetBase>(WID_NS_AVAIL_LIST)->resize_y;
@@ -908,7 +911,7 @@ struct NewGRFWindow : public Window, NewGRFScanCallback {
 
 			case WID_NS_NEWGRF_INFO_TITLE: {
 				/* Create the nice darker rectangle at the details top. */
-				GfxFillRect(r.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(Colours::Mauve, Shade::Normal));
+				Diorama::Fill(r.Shrink(WidgetDimensions::scaled.bevel),Diorama::Face::Header,GetColourGradient(Colours::Mauve, Shade::Normal));
 				DrawString(r.left, r.right, CentreBounds(r.top, r.bottom, GetCharacterHeight(FontSize::Normal)), STR_NEWGRF_SETTINGS_INFO_TITLE, TextColour::FromString, AlignmentH::Centre);
 				break;
 			}
@@ -2060,7 +2063,7 @@ struct SavePresetWindow : public Window {
 		switch (widget) {
 			case WID_SVP_PRESET_LIST: {
 				const Rect br = r.Shrink(WidgetDimensions::scaled.bevel);
-				GfxFillRect(br, PC_BLACK);
+				Diorama::Fill(br,Diorama::Face::Field,PC_BLACK);
 
 				uint step_height = this->GetWidget<NWidgetBase>(WID_SVP_PRESET_LIST)->resize_y;
 				int offset_y = (step_height - GetCharacterHeight(FontSize::Normal)) / 2;

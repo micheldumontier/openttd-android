@@ -41,6 +41,7 @@
 
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 
@@ -1761,6 +1762,7 @@ static WindowDesc _other_orders_desc(
 
 void ShowOrdersWindow(const Vehicle *v)
 {
+	if (v->type==VehicleType::Train && Diorama::Present(Diorama::Page::Route,v->index.base())) return;
 	CloseWindowById(WindowClass::VehicleDetails, v->index, false);
 	CloseWindowById(WindowClass::VehicleTimetable, v->index, false);
 	if (BringWindowToFrontById(WindowClass::VehicleOrders, v->index) != nullptr) return;

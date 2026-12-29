@@ -367,6 +367,8 @@ if(APPLE)
         ${AUDIOTOOLBOX_LIBRARY}
         ${AUDIOUNIT_LIBRARY}
         ${COCOA_LIBRARY}
+        "-framework CoreText"
+        "-framework CoreGraphics"
         ${QUARTZCORE_LIBRARY}
     )
 

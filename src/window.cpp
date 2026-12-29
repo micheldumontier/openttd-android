@@ -48,6 +48,7 @@
 #include "touch_dock.h"
 #include "touch_func.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 static Point _drag_delta; ///< delta between mouse cursor and upper left corner of dragged window
@@ -878,6 +879,7 @@ static void DispatchMouseWheelEvent(Window *w, NWidgetCore *nwid, int wheel)
  */
 static bool MayBeShown(const Window *w)
 {
+	if (Diorama::Replaces(w)) return false;
 	/* If we're not modal, everything is okay. */
 	if (!HasModalProgress()) return true;
 
@@ -973,6 +975,7 @@ static void DrawOverlappedWindow(Window *w, int left, int top, int right, int bo
 	dp->pitch = _screen.pitch;
 	dp->dst_ptr = BlitterFactory::GetCurrentBlitter()->MoveTo(_screen.dst_ptr, left, top);
 	dp->zoom = ZoomLevel::Min;
+	AutoRestoreBackup theme{Diorama::specialist,Diorama::UseSpecialistStyle(w)};
 	_touch.dark = _touch.ui && HasDarkLook(w);
 	w->OnPaint();
 	_touch.dark = false;
@@ -2846,6 +2849,7 @@ void HandleToolbarHotkey(int hotkey)
  */
 void HandleKeypress(uint keycode, char32_t key)
 {
+	if ((keycode == (WKC_CTRL | WKC_SHIFT | 'D') || keycode == (WKC_META | WKC_SHIFT | 'D')) && Diorama::Toggle()) return;
 	/* World generation is multithreaded and messes with companies.
 	 * But there is no company related window open anyway, so _current_company is not used. */
 	assert(HasModalProgress() || IsLocalCompany());
@@ -2873,6 +2877,8 @@ void HandleKeypress(uint keycode, char32_t key)
 			if (_focused_window->HandleEditBoxKey(_focused_window->nested_focus->GetIndex(), key, keycode) == EventState::Handled) return;
 		}
 	}
+
+	if (!EditBoxInGlobalFocus() && Diorama::SearchKey(keycode, key)) return;
 
 	/* Call the event, start with the uppermost window, but ignore the toolbar. */
 	for (Window *w : Window::IterateFromFront()) {
@@ -3109,6 +3115,7 @@ static void MouseLoop(MouseClick click, int mousewheel)
 		switch (click) {
 			case MouseClick::DoubleLeft:
 			case MouseClick::Left:
+				if (w->window_class == WindowClass::MainWindow && Diorama::Click(x, y)) return;
 				if (HandleViewportClicked(*vp, x, y)) return;
 				if (!w->flags.Test(WindowFlag::DisableVpScroll) &&
 						_settings_client.gui.scroll_mode == ViewportScrollMode::MapLMB) {
@@ -3355,6 +3362,8 @@ void UpdateWindows()
 	 * But still empty the invalidation queues above. */
 	if (_network_dedicated) return;
 
+	/* Lay out overlays before painting exposed areas, especially on live resize. */
+	Diorama::Update();
 	DrawDirtyBlocks();
 
 	for (Window *w : Window::Iterate()) {

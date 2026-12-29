@@ -54,6 +54,7 @@ public:
 	virtual void BeginPan(float x, float y) = 0;
 	/** Scroll the map; it follows the finger(s). */
 	virtual void Pan(float dx, float dy) = 0;
+	virtual void TwoFingerPan(float dx, float dy) { this->Pan(dx,dy); }
 	/** Start scrolling the list at this position. */
 	virtual void BeginListScroll(float x, float y) = 0;
 	/** Scroll the list; it follows the finger. */

@@ -54,13 +54,13 @@ android {
 
     defaultConfig {
         /* Forks that are published need their own id, or they can't be installed next to the original app. */
-        applicationId = setting("openttd.applicationId", "OPENTTD_APPLICATION_ID") ?: "org.openttd.android"
+        applicationId = setting("openttd.applicationId", "OPENTTD_APPLICATION_ID") ?: "local.openttd.diorama"
         minSdk = 28
         targetSdk = 36
         versionCode = commitCount
         versionName = setting("openttd.versionName", "OPENTTD_VERSION_NAME") ?: "$openttdVersion-android"
         if (nightly) applicationIdSuffix = ".nightly"
-        resValue("string", "app_name", setting("openttd.appName", "OPENTTD_APP_NAME") ?: if (nightly) "OpenTTD Touch Nightly" else "OpenTTD Touch")
+        resValue("string", "app_name", setting("openttd.appName", "OPENTTD_APP_NAME") ?: if (nightly) "Diorama Nightly" else "OpenTTD Diorama")
 
         ndk {
             abiFilters += abis
@@ -122,7 +122,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDirs(gameDataDir)
+            assets.srcDirs(gameDataDir, "../demo")
         }
     }
 

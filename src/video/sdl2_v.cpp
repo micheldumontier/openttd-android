@@ -30,6 +30,7 @@
 #include "sdl2_v.h"
 #include "../touch_func.h"
 #include <SDL.h>
+#include "cocoa/diorama.h"
 #ifdef __EMSCRIPTEN__
 #	include <emscripten.h>
 #	include <emscripten/html5.h>
@@ -478,6 +479,13 @@ bool VideoDriver_SDL_Base::PollEvent()
 {
 	SDL_Event ev;
 
+#ifdef __ANDROID__
+	static bool panel_input=false;
+	if (Diorama::TextEntry()!=panel_input) {
+		panel_input=!panel_input;
+		if (panel_input) this->EditBoxGainedFocus(); else this->EditBoxLostFocus();
+	}
+#endif
 	if (!SDL_PollEvent(&ev)) return false;
 
 	switch (ev.type) {
@@ -516,6 +524,7 @@ bool VideoDriver_SDL_Base::PollEvent()
 		}
 
 		case SDL_MOUSEWHEEL: {
+			if (Diorama::ScrollMenu(_cursor.pos.x,_cursor.pos.y,-ev.wheel.y)) break;
 			if (ev.wheel.y > 0) {
 				_cursor.wheel--;
 			} else if (ev.wheel.y < 0) {
@@ -580,6 +589,7 @@ bool VideoDriver_SDL_Base::PollEvent()
 			/* Android may kill the app at any moment while it is in the background, so save now.
 			 * SDL blocks in the next SDL_PollEvent until the app returns, which also pauses the game. */
 			this->gestures.Cancel();
+			Diorama::ReleaseMovement();
 			SaveBackgroundGame();
 			_background_since = SDL_GetTicks();
 			break;
@@ -603,9 +613,14 @@ bool VideoDriver_SDL_Base::PollEvent()
 			}
 			break;
 
+		case SDL_KEYUP: {
+			char32_t character;
+			Diorama::CameraKey(ConvertSdlKeyIntoMy(&ev.key.keysym,&character),false,false);
+			break;
+		}
 		case SDL_KEYDOWN: // Toggle full-screen on ALT + ENTER/F
 			if (ev.key.keysym.sym == SDLK_AC_BACK) {
-				HandleBackButton();
+				if (!Diorama::SearchKey(WKC_ESC,0)) HandleBackButton();
 			} else if ((ev.key.keysym.mod & (KMOD_ALT | KMOD_GUI)) &&
 					(ev.key.keysym.sym == SDLK_RETURN || ev.key.keysym.sym == SDLK_f)) {
 				if (ev.key.repeat == 0) ToggleFullScreen(!_fullscreen);
@@ -613,6 +628,7 @@ bool VideoDriver_SDL_Base::PollEvent()
 				char32_t character;
 
 				uint keycode = ConvertSdlKeyIntoMy(&ev.key.keysym, &character);
+				if (Diorama::CameraKey(keycode,true,ev.key.repeat!=0)) break;
 				/* Only handle non-text keys here. Text is handled in
 				 * SDL_TEXTINPUT below. */
 				if (!this->edit_box_focused ||
@@ -636,6 +652,18 @@ bool VideoDriver_SDL_Base::PollEvent()
 
 		case SDL_TEXTINPUT: {
 			if (!this->edit_box_focused) break;
+#ifdef __ANDROID__
+			if (Diorama::TextEntry()) {
+				std::string_view text=ev.text.text;
+				while (!text.empty()) {
+					auto [n,ch]=DecodeUtf8(text);
+					if (!n) break;
+					Diorama::SearchKey(0,ch);
+					text.remove_prefix(n);
+				}
+				break;
+			}
+#endif
 			SDL_Keycode kc = SDL_GetKeyFromName(ev.text.text);
 			uint keycode = ConvertSdlKeycodeIntoMy(kc);
 
@@ -655,7 +683,14 @@ bool VideoDriver_SDL_Base::PollEvent()
 				int w = std::max(ev.window.data1, 64);
 				int h = std::max(ev.window.data2, 64);
 #ifdef __ANDROID__
-				/* The phone was turned. The list of resolutions is about how it was held at the start. */
+				/* Fold and rotation can invalidate both the drag origin and the display scale. */
+				this->gestures.Cancel();
+				Diorama::ReleaseMovement();
+				float dpi=0;
+				if (SDL_GetDisplayDPI(0,&dpi,nullptr,nullptr)==0 && dpi>0) {
+					_touch.density=dpi/160.f;
+					this->gestures.SetDensity(_touch.density);
+				}
 				this->ClientSizeChanged(w, h, true);
 #else
 				CreateMainSurface(w, h, w != ev.window.data1 || h != ev.window.data2);
@@ -720,6 +755,7 @@ std::optional<std::string_view> VideoDriver_SDL_Base::Initialize()
 #ifdef __ANDROID__
 	/* Needs to be known before the size of the interface is determined. */
 	_touch.ui = _touch.active = AndroidUseDirectTouch();
+	Diorama::LoadPreferences();
 #endif
 
 	FindResolutions();

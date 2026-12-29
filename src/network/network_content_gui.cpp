@@ -34,6 +34,7 @@
 #include "table/strings.h"
 #include "../table/sprites.h"
 
+#include "../video/cocoa/diorama_fill.h"
 #include "../safeguards.h"
 
 
@@ -661,6 +662,10 @@ public:
 	void DrawMatrix(const Rect &r) const
 	{
 		bool rtl = _current_text_dir == TD_RTL;
+		if (Diorama::specialist && this->content.empty()) {
+			Diorama::EmptyList(r,this->filter_editbox.text.GetText().empty() ?
+				"No content listed yet." : "No items match this filter.");
+		}
 		const Rect checkbox = this->GetWidget<NWidgetBase>(WID_NCL_CHECKBOX)->GetCurrentRect();
 		const Rect name = this->GetWidget<NWidgetBase>(WID_NCL_NAME)->GetCurrentRect().Shrink(WidgetDimensions::scaled.framerect);
 		const Rect type = this->GetWidget<NWidgetBase>(WID_NCL_TYPE)->GetCurrentRect().Shrink(WidgetDimensions::scaled.framerect);
@@ -675,7 +680,7 @@ public:
 		for (auto iter = first; iter != last; iter++) {
 			const ContentInfo *ci = *iter;
 
-			if (ci == this->selected) GfxFillRect(mr.Shrink(WidgetDimensions::scaled.bevel), PC_GREY);
+			if (ci == this->selected) Diorama::Fill(mr.Shrink(WidgetDimensions::scaled.bevel),Diorama::Face::Selected,PC_GREY);
 
 			SpriteID sprite;
 			SpriteID pal = PAL_NONE;
@@ -714,7 +719,7 @@ public:
 		tr.top += HEADER_HEIGHT;
 
 		/* Create the nice darker rectangle at the details top */
-		GfxFillRect(r.WithHeight(HEADER_HEIGHT).Shrink(WidgetDimensions::scaled.bevel.left, WidgetDimensions::scaled.bevel.top, WidgetDimensions::scaled.bevel.right, 0), GetColourGradient(Colours::LightBlue, Shade::Normal));
+		Diorama::Fill(r.WithHeight(HEADER_HEIGHT).Shrink(WidgetDimensions::scaled.bevel.left, WidgetDimensions::scaled.bevel.top, WidgetDimensions::scaled.bevel.right, 0),Diorama::Face::Header,GetColourGradient(Colours::LightBlue, Shade::Normal));
 		DrawString(hr.left, hr.right, hr.top, STR_CONTENT_DETAIL_TITLE, TextColour::FromString, AlignmentH::Centre);
 
 		/* Draw the total download size */

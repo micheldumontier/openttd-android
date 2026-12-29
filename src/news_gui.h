@@ -14,6 +14,8 @@
 
 void ShowLastNewsMessage();
 void ShowMessageHistory();
+void OpenNewsItem(NewsIterator item);
+uint64_t NewsRevision();
 bool HideActiveNewsMessage();
 
 const NewsContainer &GetNews();

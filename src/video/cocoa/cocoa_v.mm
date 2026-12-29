@@ -27,6 +27,7 @@
 #include "../../core/geometry_func.hpp"
 #include "../../core/math_func.hpp"
 #include "cocoa_v.h"
+#include "diorama.h"
 #include "cocoa_wnd.h"
 #include "../../blitter/factory.hpp"
 #include "../../framerate_type.h"
@@ -353,8 +354,18 @@ bool VideoDriver_Cocoa::MakeWindow(int width, int height)
 {
 	this->setup = true;
 
-	/* Limit window size to screen frame. */
-	NSSize screen_size = [ [ NSScreen mainScreen ] frame ].size;
+	/* Keep the last windowed content size in points, independent of Retina scale
+	 * and temporary game configs. An explicit resolution still wins. */
+	Diorama::LoadPreferences();
+	NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+	NSSize saved = NSSizeFromString([prefs stringForKey:@"DioramaWindowSize"] ?: @"");
+	if (saved.width >= 640 && saved.height >= 400 && saved.width <= 32768 && saved.height <= 32768 &&
+			![NSProcessInfo.processInfo.arguments containsObject:@"-r"]) {
+		width = saved.width;
+		height = saved.height;
+	}
+	NSSize screen_size = [NSWindow contentRectForFrameRect:NSScreen.mainScreen.visibleFrame
+			styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable].size;
 	if (width > screen_size.width) width = screen_size.width;
 	if (height > screen_size.height) height = screen_size.height;
 

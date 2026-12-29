@@ -24,8 +24,11 @@
 
 #include "../../os/macosx/macos_objective_c.h"
 #include "../../openttd.h"
+#include "../../progress.h"
+#include "../../view3d.h"
 #include "../../debug.h"
 #include "cocoa_v.h"
+#include "diorama.h"
 #include "cocoa_wnd.h"
 #include "../../settings_type.h"
 #include "../../string_func.h"
@@ -428,7 +431,7 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
 		self->driver = drv;
 		self->touchbar_created = false;
 
-		[ self setContentMinSize:NSMakeSize(64.0f, 64.0f) ];
+		[ self setContentMinSize:NSMakeSize(640.0f, 400.0f) ];
 
 		std::string caption = VideoDriver::GetCaption();
 		NSString *nsscaption = [ [ NSString alloc ] initWithBytes:caption.data() length:caption.size() encoding:NSUTF8StringEncoding ];
@@ -528,6 +531,9 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
 @implementation OTTD_CocoaView {
 	float _current_magnification;
 	NSUInteger _current_mods; ///< Currently applied modifier flags.
+	bool _menu_scroll;
+	double _menu_grab;
+	bool _orbiting; ///< Middle-button drag started on the 3D map.
 	bool _emulated_down; ///< Whether the mouse button is emulated or real.
 	bool _use_hidpi; ///< Render content in native resolution?
 }
@@ -692,6 +698,12 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
  */
 - (void)mouseDragged:(NSEvent *)event
 {
+	if (_menu_scroll) {
+		NSPoint pt = [self mousePositionFromEvent:event];
+		_cursor.UpdateCursorPosition(pt.x,pt.y);
+		Diorama::DragMenuScroll(pt.x,pt.y,false,_menu_grab);
+		return;
+	}
 	[ self internalMouseMoveEvent:event ];
 }
 
@@ -701,10 +713,18 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
  */
 - (void)mouseDown:(NSEvent *)event
 {
+	_orbiting = false;
+	_menu_scroll = false;
 	if ([ self emulateRightButton:event ]) {
 		self->_emulated_down = true;
 		[ self rightMouseDown:event ];
 	} else {
+		NSPoint pt = [self mousePositionFromEvent:event];
+		if (!_cursor.fix_at && !_right_button_down && Diorama::DragMenuScroll(pt.x,pt.y,true,_menu_grab)) {
+			_menu_scroll = true;
+			_cursor.UpdateCursorPosition(pt.x,pt.y);
+			return;
+		}
 		_left_button_down = true;
 		[ self internalMouseButtonEvent:event ];
 	}
@@ -716,6 +736,13 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
  */
 - (void)mouseUp:(NSEvent *)event
 {
+	if (_menu_scroll) {
+		_menu_scroll = false;
+		NSPoint pt = [self mousePositionFromEvent:event];
+		_cursor.UpdateCursorPosition(pt.x,pt.y);
+		Diorama::DragMenuScroll(pt.x,pt.y,false,_menu_grab);
+		return;
+	}
 	if (self->_emulated_down) {
 		self->_emulated_down = false;
 		[ self rightMouseUp:event ];
@@ -741,6 +768,7 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
  */
 - (void)rightMouseDown:(NSEvent *)event
 {
+	_orbiting = false;
 	_right_button_down = true;
 	_right_button_clicked = true;
 	[ self internalMouseButtonEvent:event ];
@@ -756,12 +784,53 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
 	[ self internalMouseButtonEvent:event ];
 }
 
+- (void)otherMouseDown:(NSEvent *)event
+{
+	if (event.buttonNumber == 2) {
+		NSPoint pt = [ self mousePositionFromEvent:event ];
+		_orbiting = !_cursor.fix_at && !_left_button_down && !_right_button_down &&
+				_game_mode != GameMode::Menu && !HasModalProgress() && IsMainView3D() &&
+				FindWindowFromPt(pt.x, pt.y) == GetMainWindow();
+		if (_orbiting) return;
+	}
+	[ super otherMouseDown:event ];
+}
+
+- (void)otherMouseDragged:(NSEvent *)event
+{
+	if (event.buttonNumber != 2 || !_orbiting) {
+		[ super otherMouseDragged:event ];
+		return;
+	}
+	if (_game_mode == GameMode::Menu || HasModalProgress() || !IsMainView3D() || _cursor.fix_at) {
+		_orbiting = false;
+		return;
+	}
+	NSPoint pt = [ self mousePositionFromEvent:event ];
+	_cursor.UpdateCursorPosition(pt.x, pt.y);
+	/* Use logical points for consistent sensitivity on Retina displays. */
+	View3DOrbit(event.deltaX * 0.008f, event.deltaY * 0.006f);
+}
+
+- (void)otherMouseUp:(NSEvent *)event
+{
+	if (event.buttonNumber == 2 && _orbiting) {
+		_orbiting = false;
+		return;
+	}
+	[ super otherMouseUp:event ];
+}
+
 /**
  * Handler of mouse wheel scrolling.
  * @param event Information about occurred event.
  */
 - (void)scrollWheel:(NSEvent *)event
 {
+	NSPoint pt = [self mousePositionFromEvent:event];
+	double steps = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 26.0 : event.scrollingDeltaY;
+	if (Diorama::ScrollMenu(pt.x, pt.y, -steps)) return;
+
 	if ([ event deltaY ] > 0.0) { /* Scroll up */
 		_cursor.wheel--;
 	} else if ([ event deltaY ] < 0.0) { /* Scroll down */
@@ -907,6 +976,11 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
  */
 - (void)keyDown:(NSEvent *)event
 {
+	if (!(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+		auto vk = std::ranges::find(_vk_mapping, event.keyCode, &CocoaVkMapping::vk_from);
+		if (Diorama::CameraKey(vk == std::end(_vk_mapping) ? 0 : vk->map_to, true, event.isARepeat)) return;
+	}
+
 	/* Quit, hide and minimize */
 	switch (event.keyCode) {
 		case QZ_q:
@@ -940,6 +1014,8 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
  */
 - (void)keyUp:(NSEvent *)event
 {
+	auto vk = std::ranges::find(_vk_mapping, event.keyCode, &CocoaVkMapping::vk_from);
+	if (vk != std::end(_vk_mapping)) Diorama::CameraKey(vk->map_to, false, false);
 	/* Quit, hide and minimize */
 	switch (event.keyCode) {
 		case QZ_q:
@@ -967,6 +1043,7 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
 	const int mapping[] = { QZ_CAPSLOCK, QZ_LSHIFT, QZ_LCTRL, QZ_LALT, QZ_LMETA };
 
 	NSUInteger newMods = event.modifierFlags;
+	if (newMods & ~self->_current_mods & NSEventModifierFlagShift) Diorama::CameraKey(WKC_SHIFT, true, false);
 	if (self->_current_mods == newMods) return;
 
 	/* Iterate through the bits, testing each against the current modifiers */
@@ -1428,6 +1505,7 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
 
 
 @implementation OTTD_CocoaWindowDelegate {
+	bool changing_fullscreen;
 	VideoDriver_Cocoa *driver;
 }
 
@@ -1454,12 +1532,35 @@ void CocoaDialog(std::string_view title, std::string_view message, std::string_v
 
 	return NO;
 }
+- (void)rememberWindowSize:(NSWindow *)window
+{
+	if (changing_fullscreen || window.inLiveResize || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+	NSSize size = window.contentView.bounds.size;
+	if (size.width >= 640 && size.height >= 400) {
+		[NSUserDefaults.standardUserDefaults setObject:NSStringFromSize(size) forKey:@"DioramaWindowSize"];
+	}
+}
+
+- (void)windowDidResize:(NSNotification *)note { [self rememberWindowSize:note.object]; }
+- (void)windowDidEndLiveResize:(NSNotification *)note { [self rememberWindowSize:note.object]; }
+- (void)windowWillEnterFullScreen:(NSNotification *)note { changing_fullscreen = true; }
+- (void)windowWillExitFullScreen:(NSNotification *)note { changing_fullscreen = true; }
+- (void)windowDidExitFullScreen:(NSNotification *)note { changing_fullscreen = false; }
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)window { changing_fullscreen = false; }
+- (void)windowDidFailToExitFullScreen:(NSWindow *)window { changing_fullscreen = false; }
+
+- (void)windowDidResignKey:(NSNotification *)notification
+{
+	Diorama::ReleaseMovement();
+}
+
 /**
  * Window entered fullscreen mode (10.7).
  * @param aNotification Notification containing the window object.
  */
 - (void)windowDidEnterFullScreen:(NSNotification *)aNotification
 {
+	changing_fullscreen = false;
 	NSPoint loc = [ driver->cocoaview convertPoint:[ [ aNotification object ] mouseLocationOutsideOfEventStream ] fromView:nil ];
 	BOOL inside = ([ driver->cocoaview hitTest:loc ] == driver->cocoaview);
 

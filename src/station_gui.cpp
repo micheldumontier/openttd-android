@@ -48,6 +48,7 @@
 
 #include "dropdown_common_type.h"
 
+#include "rail_construction.h"
 #include "safeguards.h"
 
 struct StationTypeFilter
@@ -2232,6 +2233,7 @@ struct TileAndStation {
 };
 
 static std::vector<TileAndStation> _deleted_stations_nearby;
+static Window *_rail_join = nullptr;
 static std::vector<StationID> _stations_nearby_list;
 
 /**
@@ -2363,6 +2365,7 @@ struct SelectStationWindow : Window {
 	{
 		SetViewportCatchmentSpecializedStation<typename T::StationType>(nullptr, true);
 
+		if (this == _rail_join) _rail_join = nullptr;
 		_thd.freeze = false;
 		this->Window::Close();
 	}
@@ -2507,9 +2510,12 @@ void ShowSelectBaseStationIfNeeded(TileArea ta, StationPickerCmdProc&& proc)
 {
 	if (StationJoinerNeeded(proc)) {
 		if (_estimate_capture != nullptr) return; // The price depends on what the player chooses.
+		bool rail = std::is_same_v<T,StationTypeFilter> && _thd.window_class == WindowClass::BuildToolbar &&
+				_thd.window_number == WindowNumber(TransportType::Rail);
 		if (!_settings_client.gui.persistent_buildingtools) ResetObjectToPlace();
 		FindStationsNearby<T>(ta, false);
-		new SelectStationWindow<T>(_select_station_desc, ta, std::move(proc));
+		auto *picker = new SelectStationWindow<T>(_select_station_desc, ta, std::move(proc));
+		if (rail) _rail_join = picker;
 	} else {
 		proc(false, StationID::Invalid());
 	}
@@ -2543,4 +2549,37 @@ void ShowSelectRailWaypointIfNeeded(TileArea ta, StationPickerCmdProc proc)
 void ShowSelectRoadWaypointIfNeeded(TileArea ta, StationPickerCmdProc proc)
 {
 	ShowSelectBaseStationIfNeeded<RoadWaypointTypeFilter>(ta, std::move(proc));
+}
+
+bool IsRailJoin(const Window *w)
+{
+	return w && w == _rail_join;
+}
+
+std::vector<RailChoice> RailJoinChoices(Window *w, RailPreview &preview)
+{
+	if (!IsRailJoin(w)) return {};
+	const auto &area = static_cast<SelectStationWindow<StationTypeFilter> *>(w)->area;
+	preview.joining = true;
+	preview.start = area.tile;
+	preview.end = TileAddXY(area.tile,area.w-1,area.h-1);
+	std::vector<RailChoice> result;
+	for (auto id : _stations_nearby_list) {
+		if (id == NEW_STATION || Station::IsValidID(id)) {
+			result.push_back({id.base(),id == NEW_STATION ? "New station" : GetString(STR_STATION_NAME,id),{},{}});
+		}
+	}
+	return result;
+}
+
+void AcceptRailJoin(Window *w, uint id)
+{
+	if (!IsRailJoin(w)) return;
+	for (auto candidate : _stations_nearby_list) {
+		if (candidate.base() != id) continue;
+		auto proc = static_cast<SelectStationWindow<StationTypeFilter> *>(w)->select_station_proc;
+		proc(false,candidate);
+		CloseWindowById(WindowClass::JoinStation,0);
+		return;
+	}
 }

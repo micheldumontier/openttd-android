@@ -29,6 +29,7 @@
 
 #include "table/strings.h"
 
+#include "rail_construction.h"
 #include "safeguards.h"
 
 /** The type of the last built rail bridge */
@@ -165,6 +166,29 @@ public:
 	 * @param roadtype Road type for a road bridge.
 	 * @param bl List of bridges that can be built.
 	 */
+	std::vector<RailChoice> Choices(RailPreview &preview)
+	{
+		preview.start = this->start_tile;
+		preview.end = this->end_tile;
+		std::vector<RailChoice> result;
+		for (const auto &entry : this->bridges) {
+			auto speed = entry.spec->speed == UINT16_MAX ? std::string("Unlimited") :
+					GetString(STR_PURCHASE_INFO_SPEED, PackVelocity(entry.spec->speed,VehicleType::Train));
+			result.push_back({entry.index, GetString(entry.spec->material), speed, GetString(STR_JUST_CURRENCY_LONG,entry.cost)});
+		}
+		return result;
+	}
+
+	void Accept(uint id)
+	{
+		for (const auto &entry : this->bridges) {
+			if (entry.index != id) continue;
+			this->BuildBridge(id);
+			this->Close();
+			return;
+		}
+	}
+
 	BuildBridgeWindow(WindowDesc &desc, TileIndex start, TileIndex end, TransportType transport_type, RailType railtype, RoadType roadtype, GUIBridgeList &&bl) : Window(desc),
 		start_tile(start),
 		end_tile(end),
@@ -450,4 +474,14 @@ void ShowBuildBridgeWindow(TileIndex start, TileIndex end, TransportType transpo
 	} else {
 		ShowErrorMessage(GetEncodedString(STR_ERROR_CAN_T_BUILD_BRIDGE_HERE), TileX(end) * TILE_SIZE, TileY(end) * TILE_SIZE, ret);
 	}
+}
+
+std::vector<RailChoice> RailBridgeChoices(Window *w, RailPreview &preview)
+{
+	return static_cast<BuildBridgeWindow *>(w)->Choices(preview);
+}
+
+void AcceptRailBridge(Window *w, uint id)
+{
+	static_cast<BuildBridgeWindow *>(w)->Accept(id);
 }

@@ -53,6 +53,7 @@
 
 #include "dropdown_common_type.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 
@@ -1859,6 +1860,7 @@ static WindowDesc _game_options_desc(
 /** Open the game options window. */
 void ShowGameOptions()
 {
+	if (Diorama::Present(Diorama::Page::Preferences)) return;
 	CloseWindowByClass(WindowClass::GameOptions);
 	new GameOptionsWindow(_game_options_desc);
 }
@@ -1956,6 +1958,11 @@ void DrawDropDownButton(int x, int y, Colours button_colour, bool state, bool cl
 void DrawBoolButton(int x, int y, Colours button_colour, Colours background, bool state, bool clickable)
 {
 	Rect r = {x, y, x + SETTING_BUTTON_WIDTH - 1, y + SETTING_BUTTON_HEIGHT - 1};
+	if (Diorama::specialist) {
+		Diorama::ControlFace(r,state?"✓":"–",state);
+		if (!clickable) Diorama::Surface(r,Diorama::Face::Disabled);
+		return;
+	}
 	DrawFrameRect(r, state ? Colours::Green : background, state ? FrameFlags{FrameFlag::Lowered} : FrameFlags{FrameFlag::Lowered, FrameFlag::BorderOnly});
 	if (!clickable) {
 		GfxFillRect(r.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(state ? Colours::Green : background, Shade::Darker), FillRectMode::Checker);

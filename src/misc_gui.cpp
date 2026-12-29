@@ -43,6 +43,7 @@
 
 #include "touch_func.h"
 
+#include "video/cocoa/diorama_fill.h"
 #include "safeguards.h"
 
 
@@ -757,12 +758,16 @@ void QueryString::DrawEditBox(const Window *w, WidgetID wid) const
 	Rect cr = r.WithWidth(clearbtn_width, !rtl);
 	Rect fr = r.Indent(clearbtn_width, !rtl);
 
-	DrawFrameRect(cr, wi->colour, wi->IsLowered() ? FrameFlag::Lowered : FrameFlags{});
-	DrawSpriteIgnorePadding(rtl ? SPR_IMG_DELETE_RIGHT : SPR_IMG_DELETE_LEFT, PAL_NONE, cr, {AlignmentH::Centre, AlignmentV::Middle});
-	if (this->text.GetText().empty()) GfxFillRect(cr.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(wi->colour, Shade::Darker), FillRectMode::Checker);
-
+	if (Diorama::specialist) {
+		Diorama::ControlFace(cr,"×",wi->IsLowered());
+		if (this->text.GetText().empty()) Diorama::Surface(cr,Diorama::Face::Disabled);
+	} else {
+		DrawFrameRect(cr, wi->colour, wi->IsLowered() ? FrameFlag::Lowered : FrameFlags{});
+		DrawSpriteIgnorePadding(rtl ? SPR_IMG_DELETE_RIGHT : SPR_IMG_DELETE_LEFT, PAL_NONE, cr, {AlignmentH::Centre, AlignmentV::Middle});
+		if (this->text.GetText().empty()) GfxFillRect(cr.Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(wi->colour, Shade::Darker), FillRectMode::Checker);
+	}
 	DrawFrameRect(fr, wi->colour, {FrameFlag::Lowered, FrameFlag::Darkened});
-	GfxFillRect(fr.Shrink(WidgetDimensions::scaled.bevel), PC_BLACK);
+	Diorama::Fill(fr.Shrink(WidgetDimensions::scaled.bevel),Diorama::Face::Field,PC_BLACK);
 
 	fr = fr.Shrink(WidgetDimensions::scaled.framerect);
 	/* Limit the drawing of the string inside the widget boundaries */
@@ -911,6 +916,11 @@ void QueryString::ClickEditBox(Window *w, Point pt, WidgetID wid, int click_coun
 /** Class for the string query window. */
 struct QueryStringWindow : public Window
 {
+	void OnPaint() override
+	{
+		if (!Diorama::PaintDialog(this,false,this->flags.Test(QueryStringFlag::EnableDefault),this->flags.Test(QueryStringFlag::EnableMove))) Window::OnPaint();
+	}
+
 	QueryString editbox; ///< Editbox.
 	QueryStringFlags flags{}; ///< Flags controlling behaviour of the window.
 
@@ -1098,6 +1108,12 @@ void UpdateQueryStringDefault(std::string_view str)
  * Window used for asking the user a YES/NO question.
  */
 struct QueryWindow : public Window {
+	void OnPaint() override
+	{
+		if (!Diorama::PaintDialog(this)) return Window::OnPaint();
+		DrawStringMultiLine(this->GetWidget<NWidgetBase>(WID_Q_TEXT)->GetCurrentRect(),this->message.GetDecodedString(),TextColour::Black,{AlignmentH::Centre,AlignmentV::Middle});
+	}
+
 	QueryCallbackProc *proc = nullptr; ///< callback function executed on closing of popup. Window* points to parent, bool is true if 'yes' clicked, false otherwise
 	EncodedString caption{}; ///< caption for query window.
 	EncodedString message{}; ///< message for query window.

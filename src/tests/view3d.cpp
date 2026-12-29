@@ -12,6 +12,8 @@
 #include "../3rdparty/catch2/catch.hpp"
 
 #include "../view3d.h"
+#include "../video/cocoa/diorama_audio.h"
+#include "../timer/timer_game_tick.h"
 
 #include "../safeguards.h"
 
@@ -24,6 +26,50 @@ static Camera3D MakeCamera(int width, int height, float distance, float yaw)
 	c.distance = distance;
 	c.yaw = yaw;
 	return c;
+}
+
+TEST_CASE("3D camera - custom vertical lens keeps picking aligned after resize")
+{
+	auto c = MakeCamera(900, 600, 22, 1.2f);
+	float automatic = c.HalfHeight();
+	for (int angle : {20, 45, 75}) {
+		c.vertical_fov = angle;
+		for (int width : {480, 900, 1600}) {
+			c.width = width;
+			float x, y;
+			Vec3 hit;
+			REQUIRE(c.OnPlane(width * 0.65f, 400, c.target.z, hit));
+			REQUIRE(c.Project(hit, x, y));
+			CHECK(x == Approx(width * 0.65f).margin(0.1));
+			CHECK(y == Approx(400).margin(0.1));
+			CHECK(c.HalfHeight() == Approx(std::tan(angle * 3.14159265 / 360)));
+		}
+	}
+	c.vertical_fov = 0;
+	CHECK(c.HalfHeight() == automatic);
+}
+
+TEST_CASE("3D camera - middle drag orbits around a stable centre")
+{
+	Camera3D c = MakeCamera(1080, 720, 30, 0);
+	float initial = c.Tilt();
+	c.Orbit(6.2831853f + 0.5f, 0.1f);
+	CHECK(c.yaw == Approx(0.5f));
+	CHECK(c.distance == 30);
+	c.distance = 12;
+	CHECK(c.Tilt() == Approx(initial + 0.1f));
+	for (float pitch : {-10.f, 10.f}) {
+		c.Orbit(1, pitch);
+		CHECK(c.Tilt() == Approx(pitch < 0 ? 0.24f : 1.48f));
+		float x, y;
+		REQUIRE(c.Project({100, 60, 2}, x, y));
+		CHECK(x == Approx(540).margin(0.1));
+		CHECK(y == Approx(360).margin(0.1));
+	}
+	c.ResetOrbit();
+	CHECK(c.Tilt() == Approx(1.48f));
+	c.tilt_offset = 0;
+	CHECK(c.Tilt() == Approx(MakeCamera(1080, 720, 12, 0).Tilt()));
 }
 
 TEST_CASE("3D camera - directions are those of the 2D view")
@@ -104,4 +150,149 @@ TEST_CASE("3D camera - turning the fingers clockwise turns the map clockwise")
 	float x, y;
 	REQUIRE(c.Project(p, x, y));
 	CHECK(x > 510);
+}
+
+TEST_CASE("3D lens - reconstruct focal and off-axis depth from the projection")
+{
+	for (float distance : {Camera3D::MIN_DISTANCE, 22.0f, Camera3D::MAX_DISTANCE}) {
+		for (auto [w, h] : {std::pair{1800, 1200}, {900, 600}, {800, 1200}}) {
+			Camera3D c = MakeCamera(w, h, distance, 1.2f);
+			Mat4 m = c.ViewProjection();
+			Vec3 forward = (c.target - c.Eye()).Normalized();
+			for (float factor : {0.6f, 1.0f, 1.6f}) {
+				Vec3 p = c.Eye() + forward * (distance * factor);
+				if (factor != 1.0f) p = p + forward.Cross({0, 0, 1}) * (distance * 0.08f);
+				float clip_z = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14];
+				float clip_w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+				float depth = (clip_z / clip_w + 1) * 0.5f;
+				REQUIRE(depth > 0);
+				REQUIRE(depth < 1);
+				float z = c.NearPlane() * c.FarPlane() / (c.FarPlane() - depth * (c.FarPlane() - c.NearPlane()));
+				CHECK(z == Approx(distance * factor).epsilon(0.0001));
+			}
+		}
+	}
+}
+
+TEST_CASE("3D camera - trackside lens stays centred on the locomotive")
+{
+	Camera3D c = MakeCamera(900, 600, Camera3D::MIN_DISTANCE, 1.12f);
+	c.tilt_offset = 0.24f - c.Tilt();
+	for (float yaw : {-3.1f, -1.12f, 1.12f, 3.1f}) {
+		c.yaw = yaw;
+		float x, y;
+		REQUIRE(c.Project(c.target, x, y));
+		CHECK(x == Approx(450.f).margin(0.01));
+		CHECK(y == Approx(300.f).margin(0.01));
+		CHECK(c.Eye().z == Approx(c.target.z + c.distance * std::sin(0.24f)));
+		Vec3 hit;
+		REQUIRE(c.OnPlane(x, y, c.target.z, hit));
+		CHECK((hit - c.target).Dot(hit - c.target) < 0.00001f);
+	}
+}
+
+TEST_CASE("3D scenery - grazing and walking use simulation ticks")
+{
+	struct RestoreTick {
+		TimerGameTick::TickCounter tick = TimerGameTick::counter;
+		~RestoreTick() { TimerGameTick::counter = tick; }
+	} restore;
+	Vec3 point = _view3d.camera.Eye();
+	for (auto kind : {Activity3D::Kind::Pasture, Activity3D::Kind::Pavement}) {
+		std::vector<Activity3D> activity{{kind,point,8317,true}};
+		Mesh3D initial, paused, moved, steam;
+		TimerGameTick::counter = 30;
+		DrawActivity3D(activity, point, initial, steam);
+		DrawActivity3D(activity, point, paused, steam);
+		TimerGameTick::counter += 58;
+		DrawActivity3D(activity, point, moved, steam);
+		REQUIRE_FALSE(initial.empty());
+		REQUIRE(initial.size() % 4 == 0);
+		REQUIRE(initial.size() == paused.size());
+		REQUIRE(initial.size() == moved.size());
+		auto same = [](const Vertex3D &a, const Vertex3D &b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+		CHECK(std::equal(initial.begin(), initial.end(), paused.begin(), same));
+		CHECK_FALSE(std::equal(initial.begin(), initial.end(), moved.begin(), same));
+		CHECK(steam.empty());
+	}
+}
+
+#if defined(WITH_COCOA) && defined(WITH_OPENGL)
+TEST_CASE("Diorama audio - panning follows the screen and zoom attenuates")
+{
+	Camera3D c = MakeCamera(900,600,5,0);
+	Vec3 source = c.target+Vec3{0,2,0};
+	auto centre = DioramaAudio::Locate(c,c.target);
+	auto right = DioramaAudio::Locate(c,source);
+	CHECK(centre.left == Approx(centre.right));
+	CHECK(right.right > 2*right.left);
+	c.yaw = 3.14159265f;
+	auto left = DioramaAudio::Locate(c,source);
+	CHECK(left.left == Approx(right.right));
+	CHECK(left.right == Approx(right.left));
+	c.distance = 20;
+	CHECK(DioramaAudio::Locate(c,c.target).left < centre.left*0.3f);
+}
+
+TEST_CASE("Diorama audio - station signals, channel isolation, mute and fade")
+{
+	using namespace DioramaAudio;
+	Scene scene;
+	std::array<int16_t,1024> block{};
+	auto render = [&](uint8_t volume = 100) {
+		block.fill(0);
+		Submit(scene);
+		Mix(block.data(),512,44100,volume);
+		int peak = 0, other = 0;
+		for (size_t i = 0; i < block.size(); i += 2) {
+			peak = std::max(peak,std::abs(int(block[i])));
+			other = std::max(other,std::abs(int(block[i+1])));
+		}
+		CHECK(other == 0);
+		return peak;
+	};
+	scene.trains[0] = {23, {1,0}, 0, true, true, true};
+	CHECK(render() == 0);
+	scene.trains[0].loading = false;
+	for (int i = 0; i < 10; ++i) render();
+	CHECK(render() > 1000);
+	CHECK(render(0) == 0);
+	scene = {};
+	for (int i = 0; i < 90; ++i) render();
+	CHECK(render() == 0);
+	scene.rain = {1,0};
+	CHECK(render() > 0);
+	scene = {};
+	for (int i = 0; i < 100; ++i) render();
+	CHECK(render() == 0);
+}
+#endif
+
+TEST_CASE("Diorama seasons - petals and fallen leaves")
+{
+	Vec3 point = _view3d.camera.Eye();
+	Mesh3D mesh, steam;
+	std::vector<Activity3D> trees{{Activity3D::Kind::FloweringTree,point,33,false}};
+	for (float month : {0.f,3.5f,6.5f,9.5f}) {
+		mesh.clear();
+		DrawActivity3D(trees,point,mesh,steam,Season3D::At(month));
+		CHECK(mesh.empty() == (month == 0.f || month == 6.5f));
+		CHECK(mesh.size()%4 == 0);
+	}
+}
+
+TEST_CASE("Diorama seasons - calendar landmarks and year rollover")
+{
+	CHECK(Season3D::At(3.5f).blossom == Approx(1));
+	CHECK(Season3D::At(6.5f).summer == Approx(1));
+	CHECK(Season3D::At(9.5f).autumn == Approx(1));
+	CHECK(Season3D::At(0).bare == Approx(1));
+	CHECK(Season3D::At(12).bare == Approx(Season3D::At(0).bare));
+	for (int i = 0; i <= 366; ++i) {
+		auto season = Season3D::At(i*12.f/366);
+		for (float weight : {season.blossom,season.summer,season.autumn,season.bare}) {
+			CHECK(weight >= 0);
+			CHECK(weight <= 1);
+		}
+	}
 }

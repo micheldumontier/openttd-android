@@ -104,6 +104,7 @@
 #include "table/strings.h"
 #include "table/string_colours.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 Point _tile_fract_coords;
@@ -2017,6 +2018,7 @@ static inline void ViewportDraw(const Viewport &vp, int left, int top, int right
 
 	if (IsView3D(vp)) {
 		ClearForView3D(left, top, right, bottom);
+		Diorama::Draw(left, top, right, bottom);
 		return;
 	}
 
@@ -2607,7 +2609,11 @@ static bool CheckClickOnLandscape(const Viewport &vp, int x, int y)
 {
 	Point pt = TranslateXYToTileCoord(vp, x, y);
 
-	if (pt.x != -1) return ClickTile(TileVirtXY(pt.x, pt.y));
+	if (pt.x != -1) {
+		TileIndex tile = TileVirtXY(pt.x, pt.y);
+		if (IsView3D(vp) && Diorama::Inspect(Diorama::Item::Tile, tile.base())) return true;
+		return ClickTile(tile);
+	}
 	return true;
 }
 
@@ -2676,6 +2682,8 @@ bool HandleViewportClicked(const Viewport &vp, int x, int y)
 		return true;
 	}
 
+	if (IsView3D(vp) && v && v->type == VehicleType::Train && !_ctrl_pressed &&
+			Diorama::Inspect(Diorama::Item::Rail, v->First()->index.base())) return true;
 	if (CheckClickOnViewportSign(vp, x, y)) return true;
 	bool result = CheckClickOnLandscape(vp, x, y);
 

@@ -11,6 +11,7 @@
 #include "touch_dock.h"
 #include "touch_func.h"
 #include "view3d.h"
+#include "video/cocoa/diorama.h"
 #include "gfx_func.h"
 #include "gui.h"
 #include "landscape.h"
@@ -154,6 +155,7 @@ static Scrollbar *GetUsedScrollbar(Window *w, const NWidgetCore *nwid)
 
 TouchTarget GameTouchHost::Classify(float x, float y)
 {
+	if (Diorama::ScrollMenu(int(x),int(y),0)) return TouchTarget::List;
 	Point pt = SnapToTarget(x, y);
 	Window *w = FindWindowFromPt(pt.x, pt.y);
 	if (w == nullptr) return TouchTarget::None;
@@ -244,6 +246,11 @@ void GameTouchHost::CancelPress()
 
 void GameTouchHost::Tap(float x, float y)
 {
+	double grab=0;
+	if (Diorama::DragMenuScroll(int(x),int(y),true,grab)) return;
+#ifdef __ANDROID__
+	if (FindWindowFromPt(int(x),int(y))==GetMainWindow() && Diorama::Click(int(x),int(y))) return;
+#endif
 	Point pt = SnapToTarget(x, y);
 	if (IsPlaceSizingHeld() && !IsPlacePointHeld() && FindWindowFromPt(pt.x, pt.y) == GetMainWindow()) {
 		VpCancelPlaceSizing();
@@ -308,6 +315,17 @@ void GameTouchHost::BeginPan(float x, float y)
 	this->pan_y = y;
 }
 
+void GameTouchHost::TwoFingerPan(float dx, float dy)
+{
+#ifdef __ANDROID__
+	if (this->pan_3d && IsMainView3D() && !HasModalProgress()) {
+		View3DOrbit(0,dy*1.35f/std::max(1,_screen.height));
+		return;
+	}
+#endif
+	this->Pan(dx,dy);
+}
+
 void GameTouchHost::Pan(float dx, float dy)
 {
 	if (this->pan_3d) {
@@ -350,6 +368,12 @@ void GameTouchHost::BeginListScroll(float x, float y)
 {
 	this->list_window = nullptr;
 	this->list_rest = 0;
+	this->panel_scroll=Diorama::ScrollMenu(int(x),int(y),0);
+	if (this->panel_scroll) {
+		this->panel_x=x; this->panel_y=y;
+		this->panel_drag=Diorama::DragMenuScroll(int(x),int(y),true,this->panel_grab);
+		return;
+	}
 
 	Window *w = FindWindowFromPt(static_cast<int>(x), static_cast<int>(y));
 	if (w == nullptr) return;
@@ -364,6 +388,15 @@ void GameTouchHost::BeginListScroll(float x, float y)
 
 void GameTouchHost::ListScroll(float dy)
 {
+	if (this->panel_scroll) {
+		if (this->panel_drag) {
+			this->panel_y+=dy;
+			Diorama::DragMenuScroll(int(this->panel_x),int(this->panel_y),false,this->panel_grab);
+		} else {
+			Diorama::ScrollMenu(int(this->panel_x),int(this->panel_y),-dy/(36*std::max(1.f,_touch.density)));
+		}
+		return;
+	}
 	/* The window may have been closed or replaced since. */
 	Window *found = nullptr;
 	for (Window *w : Window::Iterate()) {

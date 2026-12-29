@@ -203,7 +203,7 @@ void TouchGestures::Move(int64_t id, float x, float y, uint32_t now)
 			const Finger &b = this->fingers[1];
 			float cx = (a.x + b.x) / 2;
 			float cy = (a.y + b.y) / 2;
-			this->host.Pan(cx - this->centre_x, cy - this->centre_y);
+			this->host.TwoFingerPan(cx - this->centre_x, cy - this->centre_y);
 			this->centre_x = cx;
 			this->centre_y = cy;
 

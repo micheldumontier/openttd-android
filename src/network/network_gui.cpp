@@ -54,6 +54,7 @@
 #	include <emscripten.h>
 #endif
 
+#include "../video/cocoa/diorama_fill.h"
 #include "../safeguards.h"
 
 static void ShowNetworkStartServerWindow();
@@ -369,7 +370,7 @@ protected:
 		/* show highlighted item with a different colour */
 		if (highlight) {
 			Rect r = {std::min(name.left, info.left), y, std::max(name.right, info.right), y + (int)this->resize.step_height - 1};
-			GfxFillRect(r.Shrink(WidgetDimensions::scaled.bevel), PC_GREY);
+			Diorama::Fill(r.Shrink(WidgetDimensions::scaled.bevel),Diorama::Face::Selected,PC_GREY);
 		}
 
 		/* Offset to vertically position text. */
@@ -547,6 +548,10 @@ public:
 	{
 		switch (widget) {
 			case WID_NG_MATRIX: {
+				if (Diorama::specialist && this->servers.empty()) {
+					Diorama::EmptyList(r,this->filter_editbox.text.GetText().empty() ?
+						"Search online, find a local game or add a server." : "No servers match this filter.");
+				}
 				uint16_t y = r.top;
 
 				auto [first, last] = this->vscroll->GetVisibleRangeIterators(this->servers);
@@ -655,7 +660,7 @@ public:
 
 		/* Draw the right menu */
 		/* Create the nice darker rectangle at the details top */
-		GfxFillRect(r.WithHeight(header_height).Shrink(WidgetDimensions::scaled.bevel), GetColourGradient(Colours::LightBlue, Shade::Normal));
+		Diorama::Fill(r.WithHeight(header_height).Shrink(WidgetDimensions::scaled.bevel),Diorama::Face::Header,GetColourGradient(Colours::LightBlue, Shade::Normal));
 		hr.top = DrawStringMultiLine(hr, header_msg, TextColour::FromString, AlignmentH::Centre);
 		if (sel == nullptr) return;
 

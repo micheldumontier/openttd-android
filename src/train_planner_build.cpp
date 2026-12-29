@@ -51,6 +51,7 @@
 
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 /** One of the commands to buy a train. */
@@ -208,7 +209,7 @@ static void AddPurchaseSteps(Purchase &purchase)
 		return Command<Commands::StartStopVehicle>::Post(ERR, GetNewTrain()->tile, _purchase->engine, false);
 	}});
 	steps.push_back({[]() { return GetNewTrain() != nullptr && !GetNewTrain()->vehstatus.Test(VehState::Stopped); }, []() {
-		ShowVehicleViewWindow(GetNewTrain());
+		if (!Diorama::Inspect(Diorama::Item::Rail, GetNewTrain()->index.base())) ShowVehicleViewWindow(GetNewTrain());
 		return true;
 	}});
 }

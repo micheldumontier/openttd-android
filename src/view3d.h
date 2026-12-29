@@ -19,6 +19,25 @@
 struct Viewport;
 struct Window;
 
+/** Seasonal weights for temperate and arctic vegetation. Month zero is January. */
+struct Season3D {
+	float blossom = 0, summer = 0, autumn = 0, bare = 0;
+
+	static Season3D At(float month)
+	{
+		auto rise = [month](float start, float end) {
+			float f = std::clamp((month-start)/(end-start), 0.f, 1.f);
+			return f*f*(3-2*f);
+		};
+		return {
+			rise(2.0f,3.2f)*(1-rise(3.9f,5.3f)),
+			rise(3.9f,5.3f)*(1-rise(7.5f,9.0f)),
+			rise(7.5f,9.0f)*(1-rise(10.2f,11.6f)),
+			1-rise(1.3f,3.1f)+rise(9.7f,11.5f)
+		};
+	}
+};
+
 /** A point or direction. The unit is the width of a tile; x and y as on the map, z up. */
 struct Vec3 {
 	float x = 0, y = 0, z = 0;
@@ -36,16 +55,23 @@ using Mat4 = std::array<float, 16>;
 
 /** The camera; it looks at a point on the map from some distance. */
 struct Camera3D {
-	static constexpr float MIN_DISTANCE = 9; ///< Closest distance to the map.
+	static constexpr float MIN_DISTANCE = 4.5f; ///< Closest distance to the map.
 	static constexpr float MAX_DISTANCE = 95; ///< Furthest distance to the map.
 
 	Vec3 target;                ///< What is in the middle of the screen.
-	float distance = 34;        ///< Distance to the target.
+	float distance = 22;        ///< Distance to the target.
 	float yaw = 0.7853982f;     ///< Direction in which the camera is, seen from the target; the default is that of the 2D view.
 	int width = 1, height = 1;  ///< Size of the screen in pixels.
 
+	float orbit_pitch = 0; ///< Manual pitch in radians, or zero for automatic tilt.
+	void Orbit(float yaw_delta, float pitch_delta);
+	void ResetOrbit();
+	float tilt_offset = 0; ///< Cinematic adjustment in radians, relative to the normal map tilt.
 	float Tilt() const;
+	int vertical_fov = 0; ///< Vertical degrees, or zero for the automatic lens.
 	float HalfHeight() const;
+	float NearPlane() const { return this->distance * 0.12f; }
+	float FarPlane() const { return this->distance * 5 + 60; }
 	Vec3 Eye() const;
 	Vec3 Ray(float x, float y) const;
 	Mat4 ViewProjection() const;
@@ -65,6 +91,23 @@ enum class Material3D : uint8_t {
 	Building = 5, ///< Flat when highlighting the tracks.
 	Vehicle = 6,  ///< Something that drives, sails or flies.
 	Overlay = 7,  ///< Colour laid over the map; may be transparent.
+	Ballast = 8,  ///< Crushed stone under railway sleepers.
+	Steam = 9,    ///< Camera-facing translucent steam puff.
+	Steel = 10,   ///< Polished rail head.
+	Timber = 11,  ///< Weathered sleepers.
+	Pane = 12,    ///< Train glazing.
+	WindowGlass = 13, ///< Glazing that fades with buildings.
+	Leaves = 14,  ///< Cutout sprays at the edges of a crown.
+	GrassSpray = 15, ///< Tufts of meadow grass.
+	Rock = 16, ///< Weathered stone with mineral seams.
+	Fleece = 17, ///< Wool on grazing sheep.
+	Lantern = 20, ///< Glass of an outdoor lamp.
+	Canopy = 22, ///< Deciduous crown with a seasonal colour code in alpha.
+	LeafSpray = 23, ///< Deciduous cutout foliage.
+	Wildflower = 24, ///< Meadow bloom with a flowering threshold in alpha.
+	Halo = 21, ///< Soft camera-facing glow.
+	River = 19,   ///< Moving river surface. RGB encodes flow and depth.
+	Masonry = 18, ///< Coursed retaining walls and bridge piers.
 };
 
 /** Colour of a surface. */
@@ -111,6 +154,9 @@ struct Label3D {
 /** Everything about the 3D view. */
 struct View3DState {
 	bool available = false;     ///< Whether the video driver can draw it.
+	bool depth_of_field = true;
+	bool weather = true;
+	bool daylight_only = false;
 	bool highlight = false;     ///< Whether tracks are highlighted.
 	float fade = 0;             ///< How far the scenery is faded out for that.
 	Camera3D camera;
@@ -135,13 +181,32 @@ Point View3DScreenToMap(int x, int y, bool clamp_to_map);
 bool View3DZoom(bool in);
 void View3DPan(float from_x, float from_y, float to_x, float to_y);
 void View3DTwist(float scale, float angle, float x, float y);
+void View3DOrbit(float yaw_delta, float pitch_delta);
 void View3DTurnNorth();
 Vehicle *View3DVehicleAt(int x, int y);
 bool View3DClickLabel(int x, int y);
 
+/** Map-space locations for decorative animation, rebuilt with their chunk. */
+struct Activity3D {
+	enum class Kind { Pavement, Platform, Waiting, Chimney, Lamp, Pasture, Traffic, Points, Deciduous, FloweringTree };
+	Kind kind;
+	Vec3 point;
+	uint32_t seed;
+	bool along_x;
+};
+
+/** Renderer-local position and optional direction of a train headlight. */
+struct Light3D {
+	Vec3 position;
+	float heading; ///< Radians, or 10 for an omnidirectional lamp.
+};
+
 /* The models, in view3d_mesh.cpp. */
-void BuildChunk3D(uint cx, uint cy, bool detailed, Mesh3D &mesh, Mesh3D &lines);
-void BuildVehicles3D(const Vec3 &origin, float radius, float dt, Mesh3D &mesh, Mesh3D &occupied);
+void DrawBirds3D(const Vec3 &origin, Mesh3D &mesh);
+void DrawActivity3D(const std::vector<Activity3D> &activity, const Vec3 &origin, Mesh3D &mesh, Mesh3D &steam, const Season3D &season = {});
+void BuildChunk3D(uint cx, uint cy, bool detailed, Mesh3D &mesh, Mesh3D &lines, std::vector<Activity3D> &activity);
+void BuildVehicles3D(const Vec3 &origin, float radius, float dt, Mesh3D &mesh, Mesh3D &occupied, Mesh3D &steam, std::vector<Light3D> &lights);
+void BuildHalos3D(const std::vector<Light3D> &lights, Vec3 eye, Mesh3D &steam);
 void BuildSelection3D(const Vec3 &origin, int radius, Mesh3D &mesh);
 void BuildSurroundings3D(const Vec3 &origin, Mesh3D &mesh);
 void ResetMeshes3D();

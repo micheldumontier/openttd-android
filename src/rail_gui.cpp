@@ -52,6 +52,10 @@
 
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
+#include "bridge.h"
+#include "landscape_cmd.h"
+#include "rail_construction.h"
 #include "safeguards.h"
 
 
@@ -236,19 +240,24 @@ static void PlaceRail_Station(TileIndex tile)
  *
  * @param tile The tile where the signal will build or edit
  */
-static void GenericPlaceSignals(TileIndex tile)
+static Track SignalTrackAt(TileIndex tile, Point pos)
 {
 	TrackBits trackbits = TrackdirBitsToTrackBits(GetTileTrackStatus(tile, TransportType::Rail, RoadTramType::Invalid).trackdirs);
 
 	if (trackbits.Any(TRACK_BIT_VERT)) { // N-S direction
-		trackbits = (_tile_fract_coords.x <= _tile_fract_coords.y) ? Track::Right : Track::Left;
+		trackbits = (pos.x <= pos.y) ? Track::Right : Track::Left;
 	}
 
 	if (trackbits.Any(TRACK_BIT_HORZ)) { // E-W direction
-		trackbits = (_tile_fract_coords.x + _tile_fract_coords.y <= 15) ? Track::Upper : Track::Lower;
+		trackbits = (pos.x + pos.y <= 15) ? Track::Upper : Track::Lower;
 	}
 
-	Track track = FindFirstTrack(trackbits);
+	return FindFirstTrack(trackbits);
+}
+
+static void GenericPlaceSignals(TileIndex tile)
+{
+	Track track = SignalTrackAt(tile, _tile_fract_coords);
 
 	if (_remove_button_clicked) {
 		Command<Commands::RemoveSignal>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL, tile, track);
@@ -675,7 +684,7 @@ struct BuildRailToolbarWindow : Window {
 				break;
 
 			case WID_RAT_BUILD_SIGNALS: {
-				if (started != _ctrl_pressed) {
+				if (Diorama::Replaces(this) ? started : started != _ctrl_pressed) {
 					ShowSignalBuilder(this);
 				}
 				break;
@@ -1228,7 +1237,7 @@ public:
 		this->PickerWindow::OnInvalidateData(data, gui_scope);
 	}
 
-	void OnPaint() override
+	int UpdateStationSelection()
 	{
 		const StationSpec *statspec = StationClass::Get(_station_gui.sel_class)->GetSpec(_station_gui.sel_type);
 
@@ -1258,6 +1267,13 @@ public:
 			}
 		}
 
+		return rad;
+	}
+
+	void OnPaint() override
+	{
+		int rad = this->UpdateStationSelection();
+		const StationSpec *statspec = StationClass::Get(_station_gui.sel_class)->GetSpec(_station_gui.sel_type);
 		this->DrawWidgets();
 
 		if (this->IsShaded()) return;
@@ -1540,6 +1556,12 @@ static constexpr std::initializer_list<NWidgetPart> _nested_station_builder_widg
 		NWidgetFunction(MakePickerTypeWidgets),
 	EndContainer(),
 };
+
+/** Refresh placement state when the compact dock replaces the station picker. */
+void UpdateRailStationSelection(Window *w)
+{
+	static_cast<BuildRailStationWindow *>(w)->UpdateStationSelection();
+}
 
 /** High level window description of the station-build window (default & newGRF) */
 static WindowDesc _station_builder_desc(
@@ -2180,4 +2202,139 @@ DropDownList GetRailTypeDropDownList(bool for_replacement, bool all_option)
 	}
 
 	return list;
+}
+
+std::string CurrentRailName()
+{
+	return GetString(GetRailTypeInfo(_cur_railtype)->strings.name);
+}
+
+void CycleRailType(Window *rail, bool forward)
+{
+	rail->OnHotkey(to_underlying(forward ? SpecialListHotkeys::NextItem : SpecialListHotkeys::PreviousItem));
+}
+
+/** Test the exact build commands without Execute. Never post a command on hover. */
+RailPreview EstimateRailPlacement(WidgetID tool)
+{
+	RailPreview p;
+	p.tool = tool;
+	p.direction = to_underlying(_build_depot_direction);
+	p.semaphore = _cur_signal_variant == SignalVariant::Semaphore;
+	if ((_thd.drawstyle & HT_DRAG_MASK) == HT_NONE || _thd.pos.x < 0 || _thd.pos.y < 0) return p;
+	const auto &gui = _settings_client.gui;
+	auto tile = [](Point pt) {
+		if (pt.x < 0 || pt.y < 0 || uint(pt.x) >= Map::SizeX()*TILE_SIZE || uint(pt.y) >= Map::SizeY()*TILE_SIZE) return INVALID_TILE;
+		return TileVirtXY(pt.x,pt.y);
+	};
+	bool drag = (_thd.place_mode & HT_DRAG_MASK) == HT_SPECIAL;
+	TileIndex a = tile(drag ? _thd.selstart : _thd.pos), b = drag ? tile(_thd.selend) : a;
+	if (tool == WID_RAT_BUILD_TUNNEL) a = b = tile(GetToolPoint());
+	if (a == INVALID_TILE || b == INVALID_TILE || !IsValidTile(a) || !IsValidTile(b)) return p;
+	p.start = a;
+	p.end = b;
+	auto quote = [&](CommandCost cost) {
+		p.blocked = cost.Failed();
+		if (!p.blocked) {
+			p.price = GetString(STR_JUST_CURRENCY_LONG,cost.GetCost());
+			return;
+		}
+		/* These messages have no command-specific string parameters. */
+		switch (cost.GetErrorMessage().base()) {
+			case STR_ERROR_FLAT_LAND_REQUIRED.base():
+			case STR_ERROR_BUILDING_MUST_BE_DEMOLISHED.base():
+			case STR_ERROR_ALREADY_BUILT.base():
+			case STR_ERROR_NO_SUITABLE_RAILROAD_TRACK.base():
+			case STR_ERROR_THERE_IS_NO_RAILROAD_TRACK.base():
+			case STR_ERROR_THERE_ARE_NO_SIGNALS.base():
+			case STR_ERROR_SITE_UNSUITABLE_FOR_TUNNEL.base():
+				p.reason = GetString(cost.GetErrorMessage());
+				break;
+			default: break;
+		}
+	};
+	Track track = static_cast<Track>(_thd.drawstyle & HT_DIR_MASK);
+	bool remove = _remove_button_clicked;
+	switch (tool) {
+		case WID_RAT_AUTORAIL:
+			if (!IsValidTrack(track)) break;
+			if (a == b) {
+				if (remove) quote(Command<Commands::RemoveRail>::Do({},a,track));
+				else quote(Command<Commands::BuildRail>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRail>()),a,_cur_railtype,track,gui.auto_remove_signals));
+			} else if (remove) {
+				quote(Command<Commands::RemoveRailLong>::Do(DoCommandFlag::Auto,b,a,track));
+			} else {
+				quote(Command<Commands::BuildRailLong>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailLong>()),b,a,_cur_railtype,track,gui.auto_remove_signals,false));
+			}
+			break;
+		case WID_RAT_BUILD_STATION: {
+			if (remove && !drag) break;
+			if (remove) {
+				quote(Command<Commands::RemoveFromRailStation>::Do({},b,a,!_ctrl_pressed));
+				break;
+			}
+			TileArea area(a,b);
+			uint platforms = gui.station_numtracks, length = gui.station_platlength;
+			if (gui.station_dragdrop) {
+				platforms = area.w;
+				length = area.h;
+				if (_station_gui.axis == Axis::X) std::swap(platforms,length);
+			}
+			if (platforms > 255 || length > 255) { p.blocked = true; break; }
+			quote(Command<Commands::BuildRailStation>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailStation>()),
+					area.tile,_cur_railtype,_station_gui.axis,platforms,length,_station_gui.sel_class,_station_gui.sel_type,StationID::Invalid(),_ctrl_pressed));
+			break;
+		}
+		case WID_RAT_BUILD_DEPOT:
+			quote(Command<Commands::BuildRailDepot>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailDepot>()),a,_cur_railtype,_build_depot_direction));
+			break;
+		case WID_RAT_BUILD_SIGNALS:
+			if (a == b || (_thd.drawstyle & HT_DRAG_MASK) == HT_RECT) {
+				Point pos = drag ? _tile_fract_coords : GetToolPoint();
+				track = SignalTrackAt(b,{pos.x & 15,pos.y & 15});
+				if (!IsValidTrack(track) || !IsPlainRailTile(b)) {
+					p.reason = "Point at plain track";
+					p.blocked = true;
+					break;
+				}
+				if (remove) quote(Command<Commands::RemoveSignal>::Do({},b,track));
+				else quote(Command<Commands::BuildSignal>::Do(DoCommandFlag::Auto,b,track,_cur_signal_type,_cur_signal_variant,
+						_convert_signal_button,false,_ctrl_pressed,SignalType::Block,SignalType::PathOneWay,0,0));
+			} else if (IsValidTrack(track)) {
+				if (remove) quote(Command<Commands::RemoveSignalLong>::Do(DoCommandFlag::Auto,a,b,track,_ctrl_pressed));
+				else quote(Command<Commands::BuildSignalLong>::Do(DoCommandFlag::Auto,a,b,track,_cur_signal_type,_cur_signal_variant,
+						false,_ctrl_pressed,!gui.drag_signals_fixed_distance,gui.drag_signals_density));
+			}
+			p.direction = to_underlying(track);
+			break;
+		case WID_RAT_BUILD_TUNNEL: {
+			auto saved = _build_tunnel_endtile;
+			quote(Command<Commands::BuildTunnel>::Do(DoCommandFlag::Auto,a,TransportType::Rail,_cur_railtype,INVALID_ROADTYPE));
+			if (!p.blocked) p.end = _build_tunnel_endtile;
+			_build_tunnel_endtile = saved;
+			break;
+		}
+		case WID_RAT_BUILD_BRIDGE:
+			if (a == b && IsBridgeTile(a)) {
+				b = GetOtherTunnelBridgeEnd(a);
+				p.end = b;
+			}
+			if (a != b && (TileX(a) == TileX(b) || TileY(a) == TileY(b))) {
+				p.blocked = true;
+				for (BridgeType type = 0; type < MAX_BRIDGES; ++type) {
+					if (CheckBridgeAvailability(type,GetTunnelBridgeLength(a,b)).Failed()) continue;
+					quote(Command<Commands::BuildBridge>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()),b,a,TransportType::Rail,type,_cur_railtype,INVALID_ROADTYPE));
+					p.direction = type;
+					break;
+				}
+			}
+			break;
+		case WID_RAT_CONVERT_RAIL:
+			quote(Command<Commands::ConvertRail>::Do({},b,a,_cur_railtype,_ctrl_pressed));
+			break;
+		case WID_RAT_DEMOLISH:
+			quote(std::get<0>(Command<Commands::ClearArea>::Do({},b,a,_thd.diagonal)));
+			break;
+	}
+	return p;
 }

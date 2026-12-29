@@ -10,10 +10,14 @@ package org.openttd.android;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.RelativeLayout;
 
@@ -26,6 +30,12 @@ import org.libsdl.app.SDLActivity;
  * audio and the native main thread.
  */
 public class OpenTTDActivity extends SDLActivity {
+    private static final ThreadLocal<DioramaCanvas> panels = ThreadLocal.withInitial(DioramaCanvas::new);
+
+    public static int[] renderPanel(java.nio.ByteBuffer commands, int width, int height) {
+        return panels.get().draw(commands, width, height);
+    }
+
     /** Whether the game is running in this process. */
     private static volatile boolean running = false;
 
@@ -48,6 +58,32 @@ public class OpenTTDActivity extends SDLActivity {
         Controls.applyForNative(this);
         running = true;
         super.onCreate(savedInstanceState);
+    }
+
+    /** SDL's legacy fullscreen flags can leave the taskbar over the HUD on foldables. */
+    private void enterFullscreen() {
+        if (!running || !hasWindowFocus() || isInMultiWindowMode()) return;
+        if (Build.VERSION.SDK_INT < 30) {
+            SDLActivity.setWindowStyle(true);
+            return;
+        }
+        WindowInsetsController controller = getWindow().getInsetsController();
+        if (controller == null) return;
+        controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsets.Type.systemBars());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) getWindow().getDecorView().post(this::enterFullscreen);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        // Folding or rotating can replace the display without changing focus.
+        getWindow().getDecorView().post(this::enterFullscreen);
     }
 
     @Override

@@ -100,6 +100,17 @@ final class AppSettings {
         header.addView(close, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL));
         layout.addView(header);
 
+        if (activity instanceof StorageActivity) {
+            Button loadSave = new Button(ui);
+            loadSave.setText("Import saved game…");
+            loadSave.setOnClickListener(v -> ((StorageActivity)activity).importSave());
+            layout.addView(loadSave);
+            Button sendSave = new Button(ui);
+            sendSave.setText("Export latest save…");
+            sendSave.setOnClickListener(v -> ((StorageActivity)activity).exportSave());
+            layout.addView(sendSave);
+        }
+
         /* Controls. */
         TextView controls = new TextView(ui);
         controls.setText(R.string.controls_title);

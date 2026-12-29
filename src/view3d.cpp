@@ -30,6 +30,7 @@
 #include "window_func.h"
 #include "window_gui.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 View3DState _view3d;
@@ -39,13 +40,15 @@ static constexpr float UNITS = TILE_SIZE; ///< Map units per tile.
 /** Angle between the ground and the direction to the camera: steeper from further away, as buildings hide less then. */
 float Camera3D::Tilt() const
 {
+	if (this->orbit_pitch > 0) return this->orbit_pitch;
 	float f = Clamp((this->distance - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE), 0.0f, 1.0f);
-	return 0.62f + 0.42f * std::sqrt(f);
+	return 0.53f + 0.51f * std::sqrt(f) + this->tilt_offset;
 }
 
 /** Half of the height of the screen, at a distance of 1. */
 float Camera3D::HalfHeight() const
 {
+	if (this->vertical_fov != 0) return std::tan(this->vertical_fov * (3.14159265f / 360.f));
 	return this->width >= this->height ? 0.29f : 0.42f;
 }
 
@@ -80,8 +83,8 @@ Mat4 Camera3D::ViewProjection() const
 {
 	auto [r, u, f] = CameraAxes(*this);
 	Vec3 e = this->Eye();
-	float near = this->distance * 0.12f;
-	float far = this->distance * 5 + 60;
+	float near = this->NearPlane();
+	float far = this->FarPlane();
 	float sy = 1 / this->HalfHeight();
 	float sx = sy * this->height / this->width;
 	float a = (far + near) / (far - near);
@@ -189,6 +192,7 @@ void View3DMarkAllDirty()
 void View3DReset()
 {
 	_view3d.dirty.clear();
+	Diorama::StopCamera();
 	_view3d.reset = true;
 }
 
@@ -226,7 +230,14 @@ void View3DUpdateCamera(Window *w, uint32_t delta_ms)
 	c.height = std::max(1, vp.height);
 	float ease = 1 - std::exp(-static_cast<float>(std::min<uint32_t>(delta_ms, 100)) / 90.0f);
 
-	if (vp.follow_vehicle != VehicleID::Invalid()) {
+	if (vp.follow_vehicle != VehicleID::Invalid() || vp.dest_scrollpos_x != _last_scroll.x || vp.dest_scrollpos_y != _last_scroll.y) {
+		Diorama::StopCamera();
+	}
+	bool cinematic = Diorama::MoveCamera(std::min<uint32_t>(delta_ms, 100)*0.001f);
+	if (cinematic) {
+		_scrolling = _turn_north = false;
+		_zoom_goal = 0;
+	} else if (vp.follow_vehicle != VehicleID::Invalid()) {
 		c.target = c.target + (GetVehiclePosition3D(Vehicle::Get(vp.follow_vehicle)->GetMovingFront()) - c.target) * ease;
 		_scrolling = false;
 	} else {
@@ -250,7 +261,10 @@ void View3DUpdateCamera(Window *w, uint32_t delta_ms)
 	c.target.y = Clamp(c.target.y, 1.0f, static_cast<float>(Map::SizeY() - 2));
 	/* Follow the height of the land slowly, otherwise dragging the map over hills is shaky. */
 	float ground = GetSlopePixelZ(static_cast<int>(c.target.x * UNITS), static_cast<int>(c.target.y * UNITS)) / UNITS;
-	c.target.z += (ground - c.target.z) * ease * 0.5f;
+	if (!cinematic) {
+		c.target.z += (ground - c.target.z) * ease * 0.5f;
+		c.tilt_offset *= 1-ease;
+	}
 
 	if (_zoom_goal > 0) {
 		c.distance += (_zoom_goal - c.distance) * ease;
@@ -272,6 +286,7 @@ void View3DUpdateCamera(Window *w, uint32_t delta_ms)
 /** Let go of a vehicle that is being followed, as the player moves the map. */
 static void TakeControl()
 {
+	Diorama::StopCamera();
 	Window *w = GetMainWindow();
 	w->viewport->CancelFollow(*w);
 	_scrolling = false;
@@ -295,8 +310,35 @@ void View3DTwist(float scale, float angle, float x, float y)
 	View3DPan(0, 0, 0, 0);
 }
 
+/** Orbit around the centre of the view without crossing the horizon or the vertical pole. */
+void Camera3D::Orbit(float yaw_delta, float pitch_delta)
+{
+	this->yaw = std::remainder(this->yaw + yaw_delta, 6.2831853f);
+	this->orbit_pitch = Clamp(this->Tilt() + pitch_delta, 0.24f, 1.48f);
+	this->tilt_offset = 0;
+}
+
+void Camera3D::ResetOrbit()
+{
+	if (this->orbit_pitch == 0) return;
+	float pitch = this->orbit_pitch;
+	this->orbit_pitch = 0;
+	this->tilt_offset = pitch - this->Tilt(); // Ease back to automatic tilt.
+}
+
+void View3DOrbit(float yaw_delta, float pitch_delta)
+{
+	if (yaw_delta == 0 && pitch_delta == 0) return;
+	_zoom_goal = 0;
+	_turn_north = false;
+	_view3d.camera.Orbit(yaw_delta, pitch_delta);
+	View3DPan(0, 0, 0, 0);
+}
+
 void View3DTurnNorth()
 {
+	Diorama::StopCamera();
+	_view3d.camera.ResetOrbit();
 	_turn_north = true;
 }
 
@@ -307,6 +349,7 @@ void View3DTurnNorth()
  */
 bool View3DZoom(bool in)
 {
+	Diorama::StopCamera();
 	float current = _zoom_goal > 0 ? _zoom_goal : _view3d.camera.distance;
 	float next = Clamp(in ? current / 1.5f : current * 1.5f, Camera3D::MIN_DISTANCE, Camera3D::MAX_DISTANCE);
 	if (std::abs(next - current) < 0.01f) return false;
@@ -407,8 +450,8 @@ bool View3DClickLabel(int x, int y)
 	for (const Label3D &label : _view3d.labels) {
 		if (label.width == 0 || std::abs(x - label.x) > label.width / 2 || std::abs(y - label.y) > label.height / 2) continue;
 		switch (label.type) {
-			case Label3D::Type::Town: if (Town::IsValidID(label.id)) ShowTownViewWindow(static_cast<TownID>(label.id)); break;
-			case Label3D::Type::Station: if (Station::IsValidID(label.id)) ShowStationViewWindow(static_cast<StationID>(label.id)); break;
+			case Label3D::Type::Town: if (Town::IsValidID(label.id) && !Diorama::Inspect(Diorama::Item::Town, label.id)) ShowTownViewWindow(static_cast<TownID>(label.id)); break;
+			case Label3D::Type::Station: if (Station::IsValidID(label.id) && !Diorama::Inspect(Diorama::Item::Station, label.id)) ShowStationViewWindow(static_cast<StationID>(label.id)); break;
 			case Label3D::Type::Waypoint: if (Waypoint::IsValidID(label.id)) ShowWaypointWindow(Waypoint::Get(label.id)); break;
 			case Label3D::Type::Sign: if (Sign::IsValidID(label.id)) HandleClickOnSign(Sign::Get(label.id)); break;
 		}

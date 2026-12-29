@@ -26,6 +26,7 @@
 #include "table/sprites.h"
 #include "table/strings.h"
 
+#include "video/cocoa/diorama.h"
 #include "safeguards.h"
 
 static constexpr std::initializer_list<NWidgetPart> _nested_errmsg_widgets = {
@@ -223,7 +224,8 @@ public:
 			this->display_timeout.Reset();
 		}
 
-		this->Window::OnPaint();
+		if (!Diorama::PaintDialog(this,true)) return Window::OnPaint();
+		if (this->HasFace()) this->DrawWidget(this->GetWidget<NWidgetBase>(WID_EM_FACE)->GetCurrentRect(),WID_EM_FACE);
 	}
 
 	void OnMouseLoop() override
